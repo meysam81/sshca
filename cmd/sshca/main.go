@@ -26,7 +26,14 @@ import (
 	"github.com/meysam81/sshca/internal/kmssigner"
 )
 
-const usage = "usage: sshca pubkey|sign [flags]"
+const usage = "usage: sshca pubkey|sign|version [flags]"
+
+// Set at release time: -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
 
 func main() {
 	if err := realMain(); err != nil {
@@ -39,6 +46,10 @@ func realMain() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
+	// Printing the version must work without AWS configuration.
+	if len(os.Args) > 1 && isVersion(os.Args[1]) {
+		return run(ctx, os.Args[1:], os.Stdout, nil)
+	}
 	cfg, err := config.LoadDefaultConfig(ctx, configOptions(os.Getenv("AWS_PROFILE"))...)
 	if err != nil {
 		return fmt.Errorf("load AWS config: %w", err)
@@ -60,6 +71,10 @@ func run(ctx context.Context, args []string, stdout io.Writer, api kmssigner.API
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
+	if isVersion(args[0]) {
+		_, err := fmt.Fprintf(stdout, "sshca %s (commit %s, built %s)\n", version, commit, date)
+		return err
+	}
 	switch args[0] {
 	case "pubkey":
 		return runPubkey(ctx, args[1:], stdout, api)
@@ -69,6 +84,8 @@ func run(ctx context.Context, args []string, stdout io.Writer, api kmssigner.API
 		return fmt.Errorf("unknown command %q; %s", args[0], usage)
 	}
 }
+
+func isVersion(arg string) bool { return arg == "version" || arg == "--version" }
 
 func runPubkey(ctx context.Context, args []string, stdout io.Writer, api kmssigner.API) error {
 	fs := flag.NewFlagSet("pubkey", flag.ContinueOnError)

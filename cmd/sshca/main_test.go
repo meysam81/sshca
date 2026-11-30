@@ -176,3 +176,20 @@ func TestSignRejectsBadProfile(t *testing.T) {
 		})
 	}
 }
+
+func TestVersion(t *testing.T) {
+	oldVersion, oldCommit, oldDate := version, commit, date
+	t.Cleanup(func() { version, commit, date = oldVersion, oldCommit, oldDate })
+	version, commit, date = "1.2.3", "abc1234", "2026-01-02T03:04:05Z"
+
+	for _, arg := range []string{"version", "--version"} {
+		var out bytes.Buffer
+		// A nil KMS client proves the version path never touches AWS.
+		if err := run(t.Context(), []string{arg}, &out, nil); err != nil {
+			t.Fatalf("run %s: %v", arg, err)
+		}
+		if want := "sshca 1.2.3 (commit abc1234, built 2026-01-02T03:04:05Z)\n"; out.String() != want {
+			t.Errorf("%s output = %q, want %q", arg, out.String(), want)
+		}
+	}
+}
