@@ -1,6 +1,7 @@
 package kmssigner_test
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"testing"
@@ -49,7 +50,7 @@ func TestSignUsesRawEd25519(t *testing.T) {
 	if in.MessageType != types.MessageTypeRaw {
 		t.Errorf("MessageType = %v, want RAW", in.MessageType)
 	}
-	if string(in.Message) != string(msg) {
+	if !bytes.Equal(in.Message, msg) {
 		t.Errorf("Message = %q, want %q", in.Message, msg)
 	}
 	if sig.Format != ssh.KeyAlgoED25519 {

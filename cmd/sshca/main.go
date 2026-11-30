@@ -127,8 +127,8 @@ func runSign(ctx context.Context, args []string, api kmssigner.API) error {
 		Profile:    cert.Profile(*profile),
 	}
 	// A bad request never reaches KMS.
-	if err := r.Validate(); err != nil {
-		return err
+	if verr := r.Validate(); verr != nil {
+		return verr
 	}
 	ca, err := kmssigner.New(ctx, api, *key)
 	if err != nil {
