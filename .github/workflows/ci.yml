@@ -5,8 +5,7 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -15,6 +14,8 @@ concurrency:
 jobs:
   test:
     name: test
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,10 +24,21 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - run: go test ./...
+      - name: Test with the race detector
+        run: go test -race -covermode=atomic -coverprofile=coverage.txt ./...
+      - name: Coverage summary
+        run: |
+          {
+            echo '### Coverage'
+            echo '```'
+            go tool cover -func=coverage.txt | tail -n 1
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     name: lint
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,9 +48,14 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          # The version .golangci.yml was verified against.
+          version: v2.15
 
   supply-chain:
     name: supply-chain
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     env:
       # renovate: docker=ghcr.io/gitleaks/gitleaks
@@ -59,3 +76,87 @@ jobs:
       - uses: zizmorcore/zizmor-action@cc914d7f3750a2d13d75c7f184a1060aa0e9d482 # v0.6.4
         with:
           advanced-security: "false"
+
+  # Scanned with the current stable toolchain, not go.mod's: an old toolchain
+  # reports every standard-library advisory fixed since, which says something
+  # about the scanner and nothing about this code.
+  govulncheck:
+    name: govulncheck
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - run: govulncheck ./...
+
+  # A short, bounded run of every fuzz target: a regression gate over the
+  # checked-in corpus, not a discovery run.
+  fuzz:
+    name: fuzz
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: go test -run='^$' -fuzz='^FuzzRequest$' -fuzztime=20s ./internal/cert
+
+  # The one check a branch ruleset needs to require. It passes only when every
+  # job it needs succeeded (a skipped or cancelled job is a failure), and it
+  # refuses to pass when a job in this file is missing from `needs`, so a new
+  # job cannot ship ungated.
+  ci-gate:
+    name: ci-gate
+    if: always()
+    needs:
+      - test
+      - lint
+      - supply-chain
+      - govulncheck
+      - fuzz
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every job in this workflow is gated
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jobs=$(yq -r '.jobs | keys | .[]' .github/workflows/ci.yml)
+          if [ -z "$jobs" ]; then
+            echo "::error::ci-gate: could not read the job list of ci.yml"
+            exit 1
+          fi
+          missing=$(comm -23 \
+            <(grep -vxE 'ci-gate' <<<"$jobs" | sort) \
+            <(jq -r 'keys[]' <<<"$NEEDS" | sort))
+          if [ -n "$missing" ]; then
+            echo "::error::ci-gate: add these jobs to ci-gate's needs: ${missing//$'\n'/ }"
+            exit 1
+          fi
+      - name: Every needed job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key)=\(.value.result)"' <<<"$NEEDS"
+          bad=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key)=\(.value.result)"' <<<"$NEEDS")
+          if [ -n "$bad" ]; then
+            echo "::error::ci-gate: ${bad//$'\n'/ }"
+            exit 1
+          fi
