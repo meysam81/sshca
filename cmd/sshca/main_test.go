@@ -62,7 +62,7 @@ func TestSignWritesCert(t *testing.T) {
 		t.Fatalf("public key: %v", err)
 	}
 	pubPath := filepath.Join(dir, "id_ed25519.pub")
-	if err := os.WriteFile(pubPath, ssh.MarshalAuthorizedKey(sshPub), 0o600); err != nil {
+	if err = os.WriteFile(pubPath, ssh.MarshalAuthorizedKey(sshPub), 0o600); err != nil {
 		t.Fatalf("write pubkey: %v", err)
 	}
 	args := []string{
@@ -70,7 +70,7 @@ func TestSignWritesCert(t *testing.T) {
 		"--principal", "operator", "--principal", "deploy",
 		"--validity", "1h", "--key-id", "alice", "--profile", "operator",
 	}
-	if err := run(t.Context(), args, &bytes.Buffer{}, f); err != nil {
+	if err = run(t.Context(), args, &bytes.Buffer{}, f); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "id_ed25519-cert.pub")) //nolint:gosec // path built from t.TempDir

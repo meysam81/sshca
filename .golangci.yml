@@ -1,6 +1,113 @@
 version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
 linters:
   default: standard
   enable:
-    - gosec
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - depguard
+    - errorlint
+    - exhaustive
+    - forbidigo
     - gocritic
+    - gosec
+    - misspell
+    - nilnil
+    - noctx
+    - prealloc
+    - revive
+    - unconvert
+    - wastedassign
+  settings:
+    errcheck:
+      # A blank assignment is an unhandled error wearing a disguise.
+      check-blank: true
+      check-type-assertions: true
+    govet:
+      enable-all: true
+      disable:
+        # Struct padding is not worth the readability cost here.
+        - fieldalignment
+    depguard:
+      rules:
+        main:
+          # A CA signer keeps a small, deliberate dependency set.
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/meysam81/sshca
+            - github.com/aws/aws-sdk-go-v2
+            - golang.org/x/crypto
+    forbidigo:
+      analyze-types: true
+      forbid:
+        # Serials and anything else minted here are security values:
+        # crypto/rand only.
+        - pattern: ^rand\..*$
+          pkg: ^math/rand$
+          msg: "math/rand is not cryptographically secure; use crypto/rand"
+        - pattern: ^rand\..*$
+          pkg: ^math/rand/v2$
+          msg: "math/rand/v2 is not cryptographically secure; use crypto/rand"
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    exhaustive:
+      default-signifies-exhaustive: true
+    nilnil:
+      detect-opposite: true
+    misspell:
+      locale: US
+    revive:
+      severity: error
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: var-declaration
+        - name: var-naming
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - performance
+        - style
+      disabled-checks:
+        - commentFormatting
+        - hugeParam
+        - unnamedResult
+  exclusions:
+    generated: lax
+
+issues:
+  # Surface every finding instead of one per line.
+  uniq-by-line: false
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
