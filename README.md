@@ -42,3 +42,38 @@ be repeated.
 
 Certificates are valid from 5 minutes before signing, carry a random serial
 and no critical options.
+
+## Install
+
+Download the archive for your platform from the
+[latest release](https://github.com/meysam81/sshca/releases/latest) (Linux,
+macOS and Windows, on amd64 and arm64), unpack it and put `sshca` on your
+`PATH`.
+
+```sh
+sshca version
+```
+
+## Verify a release
+
+Every release ships `checksums.txt` and an SBOM (SPDX) for each archive. From
+the first release made while the repository is public, `checksums.txt` is also
+signed with [cosign](https://github.com/sigstore/cosign) (keyless, through the
+release workflow) and has a GitHub build provenance attestation.
+
+Verify the signature on `checksums.txt`, then the archive against it:
+
+```sh
+cosign verify-blob \
+  --bundle checksums.txt.sigstore.json \
+  --certificate-identity https://github.com/meysam81/sshca/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  checksums.txt
+sha256sum --ignore-missing -c checksums.txt
+```
+
+Or check the provenance of an archive with the GitHub CLI:
+
+```sh
+gh attestation verify sshca_linux_amd64.tar.gz --repo meysam81/sshca
+```
