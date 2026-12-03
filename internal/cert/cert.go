@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -55,6 +56,8 @@ func (r Request) Validate() error {
 		return errors.New("public key is required")
 	case len(r.Principals) == 0:
 		return errors.New("at least one principal is required")
+	case slices.Contains(r.Principals, ""):
+		return errors.New("a principal must not be empty")
 	case r.KeyID == "":
 		return errors.New("key id is required")
 	case r.Validity <= 0:
