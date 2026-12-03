@@ -1,0 +1,5 @@
+go test fuzz v1
+string("ci")
+string("")
+string("0")
+int64(3599999999983)

@@ -126,6 +126,7 @@ func TestIssueRejects(t *testing.T) {
 		mutate func(*cert.Request)
 	}{
 		{"empty principals", func(r *cert.Request) { r.Principals = nil }},
+		{"empty principal", func(r *cert.Request) { r.Principals = []string{"operator", ""} }},
 		{"empty key id", func(r *cert.Request) { r.KeyID = "" }},
 		{"zero validity", func(r *cert.Request) { r.Validity = 0 }},
 		{"operator over 8h", func(r *cert.Request) { r.Validity = 8*time.Hour + time.Minute }},
@@ -138,6 +139,9 @@ func TestIssueRejects(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := req(t)
 			tt.mutate(&r)
+			if err := r.Validate(); err == nil {
+				t.Error("Validate succeeded; want error")
+			}
 			if _, err := cert.Issue(ca, r); err == nil {
 				t.Error("Issue succeeded; want error")
 			}
