@@ -170,15 +170,12 @@ func TestCompatOperatorCert(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newFake(t)
-			ca, err := ssh.NewPublicKey(f.Key.Public())
-			if err != nil {
-				t.Fatalf("CA public key: %v", err)
-			}
+			fake := newFakeCA(t)
+			ca := fake.signer.PublicKey()
 			pubPath := writeOperatorPub(t)
 			outFlag, want := tt.out(pubPath)
 			args := []string{
-				"sign", "--key", "alias/ssh-ca-operator", "--pubkey", pubPath,
+				"sign", "--ca", "fake:alias/ssh-ca-operator", "--pubkey", pubPath,
 				"--principal", "operator", "--validity", "8h", "--key-id", compatKeyID,
 				"--extension", "permit-pty", "--extension", "permit-port-forwarding",
 			}
@@ -186,7 +183,7 @@ func TestCompatOperatorCert(t *testing.T) {
 				args = append(args, "--out", outFlag)
 			}
 			signedAt := time.Now()
-			if err := run(t.Context(), args, &bytes.Buffer{}, f); err != nil {
+			if err := run(t.Context(), args, &bytes.Buffer{}, fake.providers()); err != nil {
 				t.Fatalf("run: %v", err)
 			}
 			assertOperatorCert(t, want, ca, compatKeyID, signedAt)
@@ -195,13 +192,11 @@ func TestCompatOperatorCert(t *testing.T) {
 }
 
 func TestCompatPubkeyLine(t *testing.T) {
-	f := newFake(t)
-	ca, err := ssh.NewPublicKey(f.Key.Public())
-	if err != nil {
-		t.Fatalf("CA public key: %v", err)
-	}
+	fake := newFakeCA(t)
+	ca := fake.signer.PublicKey()
 	var out bytes.Buffer
-	if err := run(t.Context(), []string{"pubkey", "--key", "alias/ssh-ca-operator"}, &out, f); err != nil {
+	args := []string{"pubkey", "--ca", "fake:alias/ssh-ca-operator"}
+	if err := run(t.Context(), args, &out, fake.providers()); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	want := strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(ca)), "\n") + " ssh-ca-operator\n"
