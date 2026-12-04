@@ -24,14 +24,19 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Test with the race detector
-        run: go test -race -covermode=atomic -coverprofile=coverage.txt ./...
+      # Fails under 95 % statement coverage in any package, counted from that
+      # package's own tests.
+      - name: Test with the race detector and the coverage floor
+        # An explicit bash runs with pipefail, so tee cannot hide the failure.
+        shell: bash
+        run: scripts/coverage.sh | tee coverage-report.txt
       - name: Coverage summary
+        if: always()
         run: |
           {
             echo '### Coverage'
             echo '```'
-            go tool cover -func=coverage.txt | tail -n 1
+            grep -E 'coverage:|^FAIL' coverage-report.txt || echo 'no coverage was reported'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -110,6 +115,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -run='^$' -fuzz='^FuzzRequest$' -fuzztime=20s ./internal/cert
+      - run: go test -run='^$' -fuzz='^FuzzParseCARef$' -fuzztime=20s ./cmd/sshca
 
   # The one check a branch ruleset needs to require. It passes only when every
   # job it needs succeeded (a skipped or cancelled job is a failure), and it
