@@ -1,6 +1,7 @@
 package awskms_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -16,10 +17,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/meysam81/sshca/internal/awskms"
+	"github.com/meysam81/sshca/internal/cert"
 )
 
 // kmsRequest is the JSON body of the two KMS calls the signer makes.
@@ -67,6 +71,9 @@ type kmsEndpoint struct {
 	key ed25519.PrivateKey
 	// notFound makes every call fail as KMS does for an unknown key.
 	notFound bool
+	// signWith, when set, signs in place of key: KMS answering with another
+	// key than the one it advertised.
+	signWith ed25519.PrivateKey
 
 	mu    sync.Mutex
 	calls []kmsCall
@@ -126,9 +133,13 @@ func (e *kmsEndpoint) serve(w http.ResponseWriter, r *http.Request) {
 			KeyUsage:  string(types.KeyUsageTypeSignVerify),
 		}
 	case call.target == "Sign":
+		key := e.key
+		if e.signWith != nil {
+			key = e.signWith
+		}
 		answer = kmsSignature{
 			KeyID:            body.KeyID,
-			Signature:        ed25519.Sign(e.key, body.Message),
+			Signature:        ed25519.Sign(key, body.Message),
 			SigningAlgorithm: body.SigningAlgorithm,
 		}
 	default:
@@ -233,6 +244,90 @@ func TestOpenSignsThroughTheSDK(t *testing.T) {
 	}
 	if sign.SigningAlgorithm != "ED25519_SHA_512" {
 		t.Errorf("SigningAlgorithm = %q, want ED25519_SHA_512", sign.SigningAlgorithm)
+	}
+}
+
+// operatorRequest is the certificate a human operator asks for.
+func operatorRequest(t *testing.T) cert.Request {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	sshPub, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatalf("public key: %v", err)
+	}
+	return cert.Request{
+		PublicKey:  sshPub,
+		Principals: []string{"operator"},
+		KeyID:      "operator:alice",
+		Validity:   8 * time.Hour,
+		Extensions: []string{"permit-pty", "permit-port-forwarding"},
+		Now:        time.Now(),
+	}
+}
+
+// TestOpenIssuesACertificate runs the whole path a real mint takes, short of
+// AWS itself: the provider opens the key through the SDK, KMS signs the
+// certificate, and the certificate verifies against the key KMS advertised.
+func TestOpenIssuesACertificate(t *testing.T) {
+	endpoint := newKMSEndpoint(t)
+	awsEnv(t, endpoint.URL)
+	ca, err := ssh.NewPublicKey(endpoint.key.Public())
+	if err != nil {
+		t.Fatalf("CA public key: %v", err)
+	}
+
+	signer, err := awskms.Open(t.Context(), "alias/ssh-ca-operator")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	c, err := cert.Issue(signer, operatorRequest(t))
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if !bytes.Equal(c.SignatureKey.Marshal(), ca.Marshal()) {
+		t.Error("the certificate is not signed by the KMS key")
+	}
+	if c.Signature.Format != ssh.KeyAlgoED25519 {
+		t.Errorf("Signature.Format = %q, want %q", c.Signature.Format, ssh.KeyAlgoED25519)
+	}
+	checker := &ssh.CertChecker{
+		IsUserAuthority: func(k ssh.PublicKey) bool { return bytes.Equal(k.Marshal(), ca.Marshal()) },
+		Clock:           time.Now,
+	}
+	if err := checker.CheckCert("operator", c); err != nil {
+		t.Errorf("CheckCert(operator): %v", err)
+	}
+	calls := endpoint.received()
+	if len(calls) != 2 || calls[1].target != "Sign" || calls[1].body.MessageType != "RAW" {
+		t.Errorf("calls = %+v, want GetPublicKey then one RAW Sign", calls)
+	}
+}
+
+// TestOpenRefusesAnotherKeysSignature: if KMS signs with another key than the
+// one it advertised (an alias moved between the two calls), no certificate
+// comes out.
+func TestOpenRefusesAnotherKeysSignature(t *testing.T) {
+	endpoint := newKMSEndpoint(t)
+	_, other, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	endpoint.signWith = other
+	awsEnv(t, endpoint.URL)
+
+	signer, err := awskms.Open(t.Context(), "alias/ssh-ca-operator")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	c, err := cert.Issue(signer, operatorRequest(t))
+	if err == nil || !strings.Contains(err.Error(), "verify") {
+		t.Errorf("Issue error = %v, want one mentioning verify", err)
+	}
+	if c != nil {
+		t.Error("Issue returned a certificate with its error")
 	}
 }
 

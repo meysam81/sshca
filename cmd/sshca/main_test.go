@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/meysam81/sshca/internal/awskms"
 	"github.com/meysam81/sshca/internal/cert"
 )
 
@@ -235,9 +237,17 @@ func assertNoLeftovers(t *testing.T, dir string, want ...string) {
 	}
 }
 
+// TestProvidersRegistry: the shipped registry names AWS KMS and nothing else,
+// and the name leads to that provider's Open. What Open does with a key is
+// tested in its own package, through the SDK.
 func TestProvidersRegistry(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(providers)); !slices.Equal(got, []string{"awskms"}) {
 		t.Errorf("providers = %v, want [awskms]", got)
+	}
+	// Functions do not compare, their code pointers do.
+	got := reflect.ValueOf(providers["awskms"]).Pointer()
+	if want := reflect.ValueOf(awskms.Open).Pointer(); got != want {
+		t.Error(`providers["awskms"] is not awskms.Open`)
 	}
 }
 
