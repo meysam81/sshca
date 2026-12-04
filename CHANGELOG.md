@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.2](https://github.com/meysam81/sshca/compare/v0.0.1...v0.0.2) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* provider-agnostic CA and explicit certificate extensions ([#7](https://github.com/meysam81/sshca/issues/7))
+
+### Features
+
+* **awskms:** sign with ECDSA P-384 keys ([#9](https://github.com/meysam81/sshca/issues/9)) ([d2aa197](https://github.com/meysam81/sshca/commit/d2aa197b2f3a3991c260d660977d606c88cd10e4))
+* provider-agnostic CA and explicit certificate extensions ([#7](https://github.com/meysam81/sshca/issues/7)) ([597a477](https://github.com/meysam81/sshca/commit/597a477eabdddb05995d5edb6c483e95780a2a76))
+
 ## 0.0.1 (2026-12-03)
 
 
