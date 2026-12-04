@@ -3,8 +3,8 @@ package awskms_test
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
@@ -21,10 +21,10 @@ import (
 
 var errKMS = errors.New("kms is down")
 
-// fakeKMS implements the KMS calls the signer needs with a local Ed25519 key.
-// Its fields can be changed between calls to make KMS misbehave.
+// fakeKMS implements the KMS calls the signer needs with a local key. Its
+// fields can be changed between calls to make KMS misbehave.
 type fakeKMS struct {
-	key ed25519.PrivateKey
+	key crypto.Signer
 	// keySpec and publicKey (PKIX DER) are what GetPublicKey reports.
 	keySpec   types.KeySpec
 	publicKey []byte
@@ -36,12 +36,10 @@ type fakeKMS struct {
 	lastSign *kms.SignInput
 }
 
-func newFake(t *testing.T, spec types.KeySpec) *fakeKMS {
+// newFake is a KMS holding one key of the kind spec names.
+func newFake(t testing.TB, spec types.KeySpec) *fakeKMS {
 	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("generate key: %v", err)
-	}
+	priv := newKey(t, spec)
 	der, err := x509.MarshalPKIXPublicKey(priv.Public())
 	if err != nil {
 		t.Fatalf("marshal public key: %v", err)
@@ -60,7 +58,11 @@ func (f *fakeKMS) Sign(ctx context.Context, in *kms.SignInput, _ ...func(*kms.Op
 	if f.signature != nil {
 		return &kms.SignOutput{Signature: f.signature}, nil
 	}
-	return &kms.SignOutput{Signature: ed25519.Sign(f.key, in.Message)}, nil
+	sig, err := kmsSign(f.key, in.Message, in.MessageType, in.SigningAlgorithm)
+	if err != nil {
+		return nil, err
+	}
+	return &kms.SignOutput{Signature: sig}, nil
 }
 
 func (f *fakeKMS) GetPublicKey(
@@ -98,7 +100,7 @@ func TestNewRejects(t *testing.T) {
 		{
 			"a P-256 key spec",
 			func(_ *testing.T, f *fakeKMS) { f.keySpec = types.KeySpecEccNistP256 },
-			[]string{"alias/x", "ECC_NIST_P256", "ECC_NIST_EDWARDS25519"},
+			[]string{"alias/x", "ECC_NIST_P256", "ECC_NIST_EDWARDS25519", "ECC_NIST_P384"},
 		},
 		{
 			"KMS fails",
