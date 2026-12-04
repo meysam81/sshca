@@ -29,6 +29,13 @@ func FuzzSignP384Signature(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte("not DER at all"))
 	f.Add(bytes.Repeat([]byte{1}, 96))
+	for _, n := range []*big.Int{p384Order, new(big.Int).Sub(p384Order, big.NewInt(1))} {
+		der, err := asn1.Marshal(derSignature{R: n, S: n})
+		if err != nil {
+			f.Fatalf("marshal seed: %v", err)
+		}
+		f.Add(der)
+	}
 
 	fake := newFake(f, types.KeySpecEccNistP384)
 	f.Fuzz(func(t *testing.T, signature []byte) {
@@ -52,8 +59,10 @@ func FuzzSignP384Signature(f *testing.F) {
 		if uerr := ssh.Unmarshal(sig.Blob, &got); uerr != nil {
 			t.Fatalf("the blob is not two mpints: %v", uerr)
 		}
-		if got.R.Sign() <= 0 || got.S.Sign() <= 0 {
-			t.Fatalf("accepted r=%v s=%v, want both positive", got.R, got.S)
+		for _, n := range []*big.Int{got.R, got.S} {
+			if n.Sign() <= 0 || n.Cmp(p384Order) >= 0 {
+				t.Fatalf("accepted %v, want a number in [1, order-1]", n)
+			}
 		}
 		// Accepted input is canonical DER: encoding the numbers again gives
 		// back the very bytes KMS sent, so nothing was dropped or reread.

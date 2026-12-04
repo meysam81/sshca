@@ -76,9 +76,9 @@ key policy).
 | -------- | ---------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `awskms` | A key id, an alias (`alias/ssh-ca`), a key or an alias ARN | Ed25519 (`ECC_NIST_EDWARDS25519`) and ECDSA P-384 (`ECC_NIST_P384`) keys |
 
-An ECDSA key signs a certificate of any size. An Ed25519 key signs up to 4096
-bytes, a KMS limit that only a certificate with a very long list of principals
-reaches.
+KMS signs up to 4096 bytes with an Ed25519 key, which only a certificate with
+a very long list of principals reaches. With an ECDSA key KMS sets no limit,
+and OpenSSH's own apply (256 principals, for one).
 
 `awskms` takes credentials and region from the default AWS chain
 (`AWS_PROFILE`, `AWS_REGION`). A set `AWS_PROFILE` wins over static `AWS_*`
