@@ -2,8 +2,12 @@ package cert_test
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"errors"
 	"io"
 	"maps"
@@ -352,6 +356,67 @@ func TestIssueRefusesUnverifiableSignature(t *testing.T) {
 	}
 	if c != nil {
 		t.Error("Issue returned a certificate with its error")
+	}
+}
+
+// TestIssueWithOtherCAKeyTypes: nothing here assumes the CA is an Ed25519 key.
+// The certificate's type follows the key being certified, and the CA signs
+// with whatever algorithm its own key calls for.
+func TestIssueWithOtherCAKeyTypes(t *testing.T) {
+	p256, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate P-256 key: %v", err)
+	}
+	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate P-384 key: %v", err)
+	}
+	p521, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate P-521 key: %v", err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 3072)
+	if err != nil {
+		t.Fatalf("generate RSA key: %v", err)
+	}
+	tests := []struct {
+		name       string
+		key        crypto.Signer
+		wantFormat string
+	}{
+		{"ECDSA P-256", p256, ssh.KeyAlgoECDSA256},
+		{"ECDSA P-384", p384, ssh.KeyAlgoECDSA384},
+		{"ECDSA P-521", p521, ssh.KeyAlgoECDSA521},
+		// The SSH library signs a certificate with SHA-256 for an RSA CA
+		// unless the signer restricts its algorithms; never with SHA-1.
+		{"RSA 3072", rsaKey, ssh.KeyAlgoRSASHA256},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ca, err := ssh.NewSignerFromSigner(tt.key)
+			if err != nil {
+				t.Fatalf("signer: %v", err)
+			}
+			c, err := cert.Issue(ca, req(t))
+			if err != nil {
+				t.Fatalf("Issue: %v", err)
+			}
+			if c.Signature.Format != tt.wantFormat {
+				t.Errorf("Signature.Format = %q, want %q", c.Signature.Format, tt.wantFormat)
+			}
+			if got := c.Type(); got != ssh.CertAlgoED25519v01 {
+				t.Errorf("certificate type = %q, want %q (the certified key is Ed25519)", got, ssh.CertAlgoED25519v01)
+			}
+			checker := &ssh.CertChecker{
+				IsUserAuthority: func(auth ssh.PublicKey) bool {
+					return bytes.Equal(auth.Marshal(), ca.PublicKey().Marshal())
+				},
+				Clock: func() time.Time { return now },
+			}
+			if err := checker.CheckCert("operator", c); err != nil {
+				t.Errorf("CheckCert(operator): %v", err)
+			}
+		})
 	}
 }
 
