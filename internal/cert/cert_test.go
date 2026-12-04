@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
+	"io"
 	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,12 +52,34 @@ func req(t *testing.T) cert.Request {
 		Principals: []string{"operator"},
 		KeyID:      "alice",
 		Validity:   8 * time.Hour,
-		Profile:    cert.Operator,
 		Now:        now,
 	}
 }
 
-func TestIssueOperatorCertVerifies(t *testing.T) {
+// lifetime is the certificate's validity window in seconds.
+func lifetime(c *ssh.Certificate) uint64 { return c.ValidBefore - c.ValidAfter }
+
+// failingSigner advertises a CA key and refuses to sign.
+type failingSigner struct {
+	ssh.Signer
+	err error
+}
+
+func (s failingSigner) Sign(io.Reader, []byte) (*ssh.Signature, error) { return nil, s.err }
+
+// lyingSigner advertises one key and signs with another.
+type lyingSigner struct {
+	advertised ssh.PublicKey
+	actual     ssh.Signer
+}
+
+func (s lyingSigner) PublicKey() ssh.PublicKey { return s.advertised }
+
+func (s lyingSigner) Sign(r io.Reader, data []byte) (*ssh.Signature, error) {
+	return s.actual.Sign(r, data)
+}
+
+func TestIssueCertVerifies(t *testing.T) {
 	ca := newSigner(t)
 	c, err := cert.Issue(ca, req(t))
 	if err != nil {
@@ -71,6 +97,9 @@ func TestIssueOperatorCertVerifies(t *testing.T) {
 	if err := checker.CheckCert("root", c); err == nil {
 		t.Error("CheckCert(root) succeeded; want error")
 	}
+	if !bytes.Equal(c.SignatureKey.Marshal(), ca.PublicKey().Marshal()) {
+		t.Error("SignatureKey is not the CA key")
+	}
 }
 
 func TestIssueBackdatesFiveMinutes(t *testing.T) {
@@ -87,25 +116,48 @@ func TestIssueBackdatesFiveMinutes(t *testing.T) {
 	}
 }
 
-func TestIssueProfileExtensions(t *testing.T) {
+func TestIssueExtensions(t *testing.T) {
 	tests := []struct {
-		profile cert.Profile
-		want    map[string]string
+		name       string
+		extensions []string
+		want       []string
 	}{
-		{cert.Operator, map[string]string{"permit-pty": "", "permit-port-forwarding": ""}},
-		{cert.CI, map[string]string{"permit-port-forwarding": ""}},
+		{"none", nil, nil},
+		{
+			"terminal and port forwarding",
+			[]string{"permit-pty", "permit-port-forwarding"},
+			[]string{"permit-port-forwarding", "permit-pty"},
+		},
+		{
+			"all six defined names",
+			[]string{
+				"permit-X11-forwarding", "permit-agent-forwarding", "permit-port-forwarding",
+				"permit-pty", "permit-user-rc", "no-touch-required",
+			},
+			[]string{
+				"no-touch-required", "permit-X11-forwarding", "permit-agent-forwarding",
+				"permit-port-forwarding", "permit-pty", "permit-user-rc",
+			},
+		},
+		{"vendor", []string{"foo@example.com"}, []string{"foo@example.com"}},
+		{"vendor with dots and dashes", []string{"my-ext.v2@sub.example.com"}, []string{"my-ext.v2@sub.example.com"}},
+		{"repeated", []string{"permit-pty", "permit-pty"}, []string{"permit-pty"}},
 	}
 	for _, tt := range tests {
-		t.Run(string(tt.profile), func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			r := req(t)
-			r.Profile = tt.profile
-			r.Validity = time.Hour
+			r.Extensions = tt.extensions
 			c, err := cert.Issue(newSigner(t), r)
 			if err != nil {
 				t.Fatalf("Issue: %v", err)
 			}
-			if !maps.Equal(c.Extensions, tt.want) {
-				t.Errorf("Extensions = %v, want %v", c.Extensions, tt.want)
+			if got := slices.Sorted(maps.Keys(c.Extensions)); !slices.Equal(got, tt.want) {
+				t.Errorf("Extensions = %v, want %v", got, tt.want)
+			}
+			for name, value := range c.Extensions {
+				if value != "" {
+					t.Errorf("extension %s has value %q, want none", name, value)
+				}
 			}
 			if len(c.CriticalOptions) != 0 {
 				t.Errorf("CriticalOptions = %v, want none", c.CriticalOptions)
@@ -121,31 +173,146 @@ func TestIssueProfileExtensions(t *testing.T) {
 }
 
 func TestIssueRejects(t *testing.T) {
+	ca := newSigner(t)
+	existing, err := cert.Issue(ca, req(t))
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
 	tests := []struct {
 		name   string
 		mutate func(*cert.Request)
+		want   string
 	}{
-		{"empty principals", func(r *cert.Request) { r.Principals = nil }},
-		{"empty principal", func(r *cert.Request) { r.Principals = []string{"operator", ""} }},
-		{"empty key id", func(r *cert.Request) { r.KeyID = "" }},
-		{"zero validity", func(r *cert.Request) { r.Validity = 0 }},
-		{"operator over 8h", func(r *cert.Request) { r.Validity = 8*time.Hour + time.Minute }},
-		{"ci over 1h", func(r *cert.Request) { r.Profile = cert.CI; r.Validity = 61 * time.Minute }},
-		{"unknown profile", func(r *cert.Request) { r.Profile = "root" }},
-		{"nil public key", func(r *cert.Request) { r.PublicKey = nil }},
+		{"nil public key", func(r *cert.Request) { r.PublicKey = nil }, "public key"},
+		{"certificate as public key", func(r *cert.Request) { r.PublicKey = existing }, "certificate"},
+		{"no principal", func(r *cert.Request) { r.Principals = nil }, "principal"},
+		{"empty principal", func(r *cert.Request) { r.Principals = []string{"operator", ""} }, "principal"},
+		{"comma in principal", func(r *cert.Request) { r.Principals = []string{"operator,deploy"} }, "separately"},
+		{"space in principal", func(r *cert.Request) { r.Principals = []string{"oper ator"} }, "principal"},
+		{"newline in principal", func(r *cert.Request) { r.Principals = []string{"operator\nroot"} }, "principal"},
+		{"empty key id", func(r *cert.Request) { r.KeyID = "" }, "key id"},
+		{
+			"control character in key id",
+			func(r *cert.Request) { r.KeyID = "alice\nAccepted publickey for root" },
+			"key id",
+		},
+		{"zero validity", func(r *cert.Request) { r.Validity = 0 }, "validity"},
+		{"negative validity", func(r *cert.Request) { r.Validity = -time.Hour }, "validity"},
+		{"sub-second validity", func(r *cert.Request) { r.Validity = 999 * time.Millisecond }, "at least 1s"},
+		{"zero time", func(r *cert.Request) { r.Now = time.Time{} }, "time"},
+		{"empty extension", func(r *cert.Request) { r.Extensions = []string{""} }, "extension"},
+		{"unknown extension", func(r *cert.Request) { r.Extensions = []string{"pty"} }, "permit-pty"},
+		{"wrong case", func(r *cert.Request) { r.Extensions = []string{"permit-PTY"} }, "permit-pty"},
+		{
+			"lower-case X11",
+			func(r *cert.Request) { r.Extensions = []string{"permit-x11-forwarding"} },
+			"permit-X11-forwarding",
+		},
+		{
+			"comma-joined extensions",
+			func(r *cert.Request) { r.Extensions = []string{"foo@example.com,permit-pty"} },
+			"extension",
+		},
+		{"vendor without name", func(r *cert.Request) { r.Extensions = []string{"@example.com"} }, "extension"},
+		{"vendor without domain", func(r *cert.Request) { r.Extensions = []string{"foo@"} }, "extension"},
+		{"vendor with two at signs", func(r *cert.Request) { r.Extensions = []string{"a@b@c"} }, "extension"},
+		{"vendor with a space", func(r *cert.Request) { r.Extensions = []string{"a b@example.com"} }, "extension"},
+		{
+			"valid extension then a bad one",
+			func(r *cert.Request) { r.Extensions = []string{"permit-pty", "nope"} },
+			`"nope"`,
+		},
 	}
-	ca := newSigner(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := req(t)
 			tt.mutate(&r)
-			if err := r.Validate(); err == nil {
-				t.Error("Validate succeeded; want error")
+			verr := r.Validate()
+			if verr == nil || !strings.Contains(verr.Error(), tt.want) {
+				t.Errorf("Validate error = %v, want one mentioning %q", verr, tt.want)
 			}
-			if _, err := cert.Issue(ca, r); err == nil {
-				t.Error("Issue succeeded; want error")
+			c, ierr := cert.Issue(ca, r)
+			if ierr == nil || !strings.Contains(ierr.Error(), tt.want) {
+				t.Errorf("Issue error = %v, want one mentioning %q", ierr, tt.want)
+			}
+			if c != nil {
+				t.Error("Issue returned a certificate with its error")
 			}
 		})
+	}
+}
+
+func TestIssueAcceptsKeyIDWithSpacesAndColons(t *testing.T) {
+	r := req(t)
+	r.KeyID = "operator:meysam:2026-12-04T05:10:53Z run 7"
+	c, err := cert.Issue(newSigner(t), r)
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if c.KeyId != r.KeyID {
+		t.Errorf("KeyId = %q, want %q", c.KeyId, r.KeyID)
+	}
+}
+
+func TestIssueKeepsPrincipalOrder(t *testing.T) {
+	r := req(t)
+	r.Principals = []string{"operator", "deploy", "user@example.com"}
+	c, err := cert.Issue(newSigner(t), r)
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if !slices.Equal(c.ValidPrincipals, r.Principals) {
+		t.Errorf("ValidPrincipals = %v, want %v", c.ValidPrincipals, r.Principals)
+	}
+}
+
+func TestIssueOneSecond(t *testing.T) {
+	r := req(t)
+	r.Validity = time.Second
+	c, err := cert.Issue(newSigner(t), r)
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if got := lifetime(c); got != 301 {
+		t.Errorf("lifetime = %ds, want 301 (1s plus the 5m backdate)", got)
+	}
+}
+
+// TestIssueLongValidity: nothing caps the validity. The caller chooses it and
+// the provider decides who may sign.
+func TestIssueLongValidity(t *testing.T) {
+	r := req(t)
+	r.Validity = 100 * 365 * 24 * time.Hour
+	c, err := cert.Issue(newSigner(t), r)
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if got, want := lifetime(c), uint64(r.Validity.Seconds())+300; got != want {
+		t.Errorf("lifetime = %ds, want %ds", got, want)
+	}
+}
+
+func TestIssueSignerFails(t *testing.T) {
+	errDown := errors.New("provider is down")
+	c, err := cert.Issue(failingSigner{Signer: newSigner(t), err: errDown}, req(t))
+	if !errors.Is(err, errDown) {
+		t.Errorf("Issue error = %v, want one wrapping %v", err, errDown)
+	}
+	if c != nil {
+		t.Error("Issue returned a certificate with its error")
+	}
+}
+
+// TestIssueRefusesUnverifiableSignature: a provider whose signature its own
+// public key does not verify never yields a certificate.
+func TestIssueRefusesUnverifiableSignature(t *testing.T) {
+	ca := lyingSigner{advertised: newSigner(t).PublicKey(), actual: newSigner(t)}
+	c, err := cert.Issue(ca, req(t))
+	if err == nil || !strings.Contains(err.Error(), "verify") {
+		t.Errorf("Issue error = %v, want one mentioning verify", err)
+	}
+	if c != nil {
+		t.Error("Issue returned a certificate with its error")
 	}
 }
 

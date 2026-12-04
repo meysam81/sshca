@@ -4,7 +4,7 @@
 //
 //	sshca pubkey --key alias/ssh-ca
 //	sshca sign --key alias/ssh-ca --pubkey ~/.ssh/id_ed25519.pub \
-//	    --principal operator --validity 8h --key-id alice --profile operator
+//	    --principal operator --validity 8h --key-id alice --extension permit-pty
 package main
 
 import (
@@ -113,13 +113,13 @@ func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 func runSign(ctx context.Context, args []string, api kmssigner.API) error {
 	fs := flag.NewFlagSet("sign", flag.ContinueOnError)
-	var principals stringList
+	var principals, extensions stringList
 	key := fs.String("key", "", "KMS key alias, e.g. alias/ssh-ca")
 	pubPath := fs.String("pubkey", "", "path to the public key to certify")
 	fs.Var(&principals, "principal", "principal to certify; repeatable")
 	validity := fs.Duration("validity", 0, "certificate lifetime, e.g. 8h")
 	keyID := fs.String("key-id", "", "certificate key id, recorded in the SSH server log")
-	profile := fs.String("profile", "", "operator or ci")
+	fs.Var(&extensions, "extension", "permission to grant, e.g. permit-pty; repeatable; none by default")
 	out := fs.String("out", "", "output path; default <pubkey minus .pub>-cert.pub")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -141,7 +141,8 @@ func runSign(ctx context.Context, args []string, api kmssigner.API) error {
 		Principals: principals,
 		KeyID:      *keyID,
 		Validity:   *validity,
-		Profile:    cert.Profile(*profile),
+		Extensions: extensions,
+		Now:        time.Now(),
 	}
 	// A bad request never reaches KMS.
 	if verr := r.Validate(); verr != nil {
@@ -151,6 +152,8 @@ func runSign(ctx context.Context, args []string, api kmssigner.API) error {
 	if err != nil {
 		return err
 	}
+	// Reaching the CA can take a while (a credential refresh, a first call):
+	// the validity counts from the moment of signing.
 	r.Now = time.Now()
 	c, err := cert.Issue(ca, r)
 	if err != nil {

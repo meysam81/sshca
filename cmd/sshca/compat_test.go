@@ -180,7 +180,7 @@ func TestCompatOperatorCert(t *testing.T) {
 			args := []string{
 				"sign", "--key", "alias/ssh-ca-operator", "--pubkey", pubPath,
 				"--principal", "operator", "--validity", "8h", "--key-id", compatKeyID,
-				"--profile", "operator",
+				"--extension", "permit-pty", "--extension", "permit-port-forwarding",
 			}
 			if outFlag != "" {
 				args = append(args, "--out", outFlag)

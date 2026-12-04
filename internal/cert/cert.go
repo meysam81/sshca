@@ -6,34 +6,32 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
-)
-
-// Profile selects the extensions and the maximum validity of a certificate.
-type Profile string
-
-const (
-	// Operator is for a human: max 8h, permit-pty and permit-port-forwarding.
-	Operator Profile = "operator"
-	// CI is for automation: max 1h, permit-port-forwarding only.
-	CI Profile = "ci"
 )
 
 // backdate absorbs clock skew between the signer and the SSH server.
 const backdate = 5 * time.Minute
 
-type profileSpec struct {
-	maxValidity time.Duration
-	extensions  []string
+// definedExtensions are the extensions OpenSSH defines (ssh-keygen(1)), sorted.
+// sshd ignores a name it does not know, so a typo would grant nothing and say
+// nothing.
+var definedExtensions = []string{
+	"no-touch-required",
+	"permit-X11-forwarding",
+	"permit-agent-forwarding",
+	"permit-port-forwarding",
+	"permit-pty",
+	"permit-user-rc",
 }
 
-var profiles = map[Profile]profileSpec{
-	Operator: {8 * time.Hour, []string{"permit-pty", "permit-port-forwarding"}},
-	CI:       {time.Hour, []string{"permit-port-forwarding"}},
-}
+// vendorExtension matches an extension defined outside OpenSSH: name@domain.
+var vendorExtension = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*$`)
 
 // Request describes the certificate to issue.
 type Request struct {
@@ -41,47 +39,80 @@ type Request struct {
 	Principals []string
 	KeyID      string
 	Validity   time.Duration
-	Profile    Profile
+	// Extensions are the permissions the certificate grants. None by default:
+	// a certificate without permit-pty cannot open a terminal.
+	Extensions []string
 	Now        time.Time
 }
 
 // Validate reports why r cannot be issued, without signing anything. Callers
 // whose CA is remote run it before touching the CA.
 func (r Request) Validate() error {
-	spec, ok := profiles[r.Profile]
-	switch {
-	case !ok:
-		return fmt.Errorf("unknown profile %q", r.Profile)
-	case r.PublicKey == nil:
+	if r.PublicKey == nil {
 		return errors.New("public key is required")
-	case len(r.Principals) == 0:
+	}
+	if _, ok := r.PublicKey.(*ssh.Certificate); ok {
+		return errors.New("public key is a certificate, want a plain public key")
+	}
+	if len(r.Principals) == 0 {
 		return errors.New("at least one principal is required")
-	case slices.Contains(r.Principals, ""):
-		return errors.New("a principal must not be empty")
+	}
+	for _, p := range r.Principals {
+		if err := validatePrincipal(p); err != nil {
+			return err
+		}
+	}
+	switch {
 	case r.KeyID == "":
 		return errors.New("key id is required")
-	case r.Validity <= 0:
-		return fmt.Errorf("validity must be positive, got %s", r.Validity)
-	case r.Validity > spec.maxValidity:
-		return fmt.Errorf("validity %s exceeds the %s maximum of %s", r.Validity, r.Profile, spec.maxValidity)
+	case strings.ContainsFunc(r.KeyID, unicode.IsControl):
+		return fmt.Errorf("key id %q must not contain control characters", r.KeyID)
+	case r.Validity < time.Second:
+		return fmt.Errorf("validity must be at least 1s, got %s", r.Validity)
+	case r.Now.IsZero():
+		return errors.New("signing time is not set")
+	}
+	for _, e := range r.Extensions {
+		if !validExtension(e) {
+			return fmt.Errorf(
+				"unknown extension %q, want one of %s, or a vendor extension name@domain",
+				e, strings.Join(definedExtensions, ", "),
+			)
+		}
 	}
 	return nil
 }
 
+// validatePrincipal refuses a principal no login can match.
+func validatePrincipal(p string) error {
+	switch {
+	case p == "":
+		return errors.New("a principal must not be empty")
+	case strings.Contains(p, ","):
+		return fmt.Errorf("principal %q contains a comma, give each principal separately", p)
+	case strings.ContainsFunc(p, unicode.IsSpace), strings.ContainsFunc(p, unicode.IsControl):
+		return fmt.Errorf("principal %q must not contain whitespace or control characters", p)
+	}
+	return nil
+}
+
+func validExtension(name string) bool {
+	return slices.Contains(definedExtensions, name) || vendorExtension.MatchString(name)
+}
+
 // Issue signs a user certificate for r with ca. The certificate has a random
-// serial, no critical options and is valid from five minutes before r.Now.
+// serial, no critical options and is valid from five minutes before r.Now. It
+// is returned only if it verifies against the public key ca advertises.
 func Issue(ca ssh.Signer, r Request) (*ssh.Certificate, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
 	}
-	spec := profiles[r.Profile]
 
 	var serial [8]byte
-	if _, err := rand.Read(serial[:]); err != nil {
-		return nil, fmt.Errorf("generate serial: %w", err)
-	}
-	ext := make(map[string]string, len(spec.extensions))
-	for _, e := range spec.extensions {
+	// Read cannot fail: it aborts the program when the system has no randomness.
+	rand.Read(serial[:])
+	ext := make(map[string]string, len(r.Extensions))
+	for _, e := range r.Extensions {
 		ext[e] = ""
 	}
 	c := &ssh.Certificate{
@@ -96,6 +127,10 @@ func Issue(ca ssh.Signer, r Request) (*ssh.Certificate, error) {
 	}
 	if err := c.SignCert(rand.Reader, ca); err != nil {
 		return nil, fmt.Errorf("sign certificate: %w", err)
+	}
+	checker := ssh.CertChecker{Clock: func() time.Time { return r.Now }}
+	if err := checker.CheckCert(r.Principals[0], c); err != nil {
+		return nil, fmt.Errorf("verify certificate: %w", err)
 	}
 	return c, nil
 }

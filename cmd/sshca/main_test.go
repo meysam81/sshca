@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/meysam81/sshca/internal/cert"
 	"github.com/meysam81/sshca/internal/kmssigner/kmssignertest"
 )
 
@@ -68,7 +69,8 @@ func TestSignWritesCert(t *testing.T) {
 	args := []string{
 		"sign", "--key", "alias/ssh-ca", "--pubkey", pubPath,
 		"--principal", "operator", "--principal", "deploy",
-		"--validity", "1h", "--key-id", "alice", "--profile", "operator",
+		"--validity", "1h", "--key-id", "alice",
+		"--extension", "permit-pty", "--extension", "permit-port-forwarding",
 	}
 	if err = run(t.Context(), args, &bytes.Buffer{}, f); err != nil {
 		t.Fatalf("run: %v", err)
@@ -148,24 +150,75 @@ func writePub(t *testing.T) string {
 	return path
 }
 
-// TestSignRejectsBadProfile: a request the profile forbids fails for that
-// reason, before any KMS call.
-func TestSignRejectsBadProfile(t *testing.T) {
-	for _, tc := range []struct {
-		name, profile, validity, want string
+// writeCert writes a certificate where a public key is expected and returns
+// its path.
+func writeCert(t *testing.T) string {
+	t.Helper()
+	_, caKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	ca, err := ssh.NewSignerFromKey(caKey)
+	if err != nil {
+		t.Fatalf("signer: %v", err)
+	}
+	data, err := os.ReadFile(writePub(t)) //nolint:gosec // path built from t.TempDir
+	if err != nil {
+		t.Fatalf("read public key: %v", err)
+	}
+	pub, _, _, _, err := ssh.ParseAuthorizedKey(data)
+	if err != nil {
+		t.Fatalf("parse public key: %v", err)
+	}
+	c, err := cert.Issue(ca, cert.Request{
+		PublicKey: pub, Principals: []string{"p"}, KeyID: "k", Validity: time.Hour, Now: time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "id_ed25519-cert.pub")
+	if err := os.WriteFile(path, ssh.MarshalAuthorizedKey(c), 0o600); err != nil {
+		t.Fatalf("write certificate: %v", err)
+	}
+	return path
+}
+
+// TestSignRejectsBeforeCA: a request that cannot be issued fails for that
+// reason, before the CA is touched.
+func TestSignRejectsBeforeCA(t *testing.T) {
+	// base is a request that would be issued; each row overrides part of it.
+	base := map[string][]string{
+		"--principal": {"p"},
+		"--validity":  {"1h"},
+		"--key-id":    {"k"},
+	}
+	tests := []struct {
+		name     string
+		override map[string][]string
+		pubkey   func(*testing.T) string
+		want     string
 	}{
-		{"unknown profile", "root", "1h", "profile"},
-		{"validity over the profile maximum", "ci", "2h", "maximum"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+		{"unknown extension", map[string][]string{"--extension": {"pty"}}, writePub, "extension"},
+		{"zero validity", map[string][]string{"--validity": {"0s"}}, writePub, "validity"},
+		{"comma-joined principals", map[string][]string{"--principal": {"operator,deploy"}}, writePub, "separately"},
+		{"certificate as public key", nil, writeCert, "certificate"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			f := &countingFake{Fake: newFake(t)}
-			args := []string{
-				"sign", "--key", "alias/a", "--pubkey", writePub(t), "--principal", "p",
-				"--validity", tc.validity, "--key-id", "k", "--profile", tc.profile,
+			args := []string{"sign", "--key", "alias/a", "--pubkey", tt.pubkey(t)}
+			for _, name := range []string{"--principal", "--validity", "--key-id", "--extension"} {
+				values, ok := tt.override[name]
+				if !ok {
+					values = base[name]
+				}
+				for _, v := range values {
+					args = append(args, name, v)
+				}
 			}
 			err := run(t.Context(), args, &bytes.Buffer{}, f)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("run error = %v, want one mentioning %q", err, tc.want)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("run error = %v, want one mentioning %q", err, tt.want)
 			}
 			if f.LastSign != nil {
 				t.Error("KMS Sign was called")
