@@ -22,8 +22,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/meysam81/sshca/internal/awskms"
 	"github.com/meysam81/sshca/internal/cert"
-	"github.com/meysam81/sshca/internal/kmssigner"
 )
 
 const usage = "usage: sshca pubkey|sign|version [flags]"
@@ -67,7 +67,7 @@ func configOptions(profile string) []func(*config.LoadOptions) error {
 }
 
 // run dispatches the subcommand in args. Output goes to stdout.
-func run(ctx context.Context, args []string, stdout io.Writer, api kmssigner.API) error {
+func run(ctx context.Context, args []string, stdout io.Writer, api awskms.API) error {
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -87,7 +87,7 @@ func run(ctx context.Context, args []string, stdout io.Writer, api kmssigner.API
 
 func isVersion(arg string) bool { return arg == "version" || arg == "--version" }
 
-func runPubkey(ctx context.Context, args []string, stdout io.Writer, api kmssigner.API) error {
+func runPubkey(ctx context.Context, args []string, stdout io.Writer, api awskms.API) error {
 	fs := flag.NewFlagSet("pubkey", flag.ContinueOnError)
 	key := fs.String("key", "", "KMS key alias, e.g. alias/ssh-ca")
 	if err := fs.Parse(args); err != nil {
@@ -96,7 +96,7 @@ func runPubkey(ctx context.Context, args []string, stdout io.Writer, api kmssign
 	if *key == "" {
 		return errors.New("--key is required")
 	}
-	ca, err := kmssigner.New(ctx, api, *key)
+	ca, err := awskms.New(ctx, api, *key)
 	if err != nil {
 		return err
 	}
@@ -111,7 +111,7 @@ type stringList []string
 func (l *stringList) String() string     { return strings.Join(*l, ",") }
 func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
-func runSign(ctx context.Context, args []string, api kmssigner.API) error {
+func runSign(ctx context.Context, args []string, api awskms.API) error {
 	fs := flag.NewFlagSet("sign", flag.ContinueOnError)
 	var principals, extensions stringList
 	key := fs.String("key", "", "KMS key alias, e.g. alias/ssh-ca")
@@ -148,7 +148,7 @@ func runSign(ctx context.Context, args []string, api kmssigner.API) error {
 	if verr := r.Validate(); verr != nil {
 		return verr
 	}
-	ca, err := kmssigner.New(ctx, api, *key)
+	ca, err := awskms.New(ctx, api, *key)
 	if err != nil {
 		return err
 	}

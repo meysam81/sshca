@@ -1,5 +1,5 @@
-// Package kmssigner adapts an AWS KMS Ed25519 key to ssh.Signer.
-package kmssigner
+// Package awskms signs with an Ed25519 key held in AWS KMS.
+package awskms
 
 import (
 	"context"

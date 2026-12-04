@@ -16,8 +16,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/meysam81/sshca/internal/awskms/kmssignertest"
 	"github.com/meysam81/sshca/internal/cert"
-	"github.com/meysam81/sshca/internal/kmssigner/kmssignertest"
 )
 
 func newFake(t *testing.T) *kmssignertest.Fake {
