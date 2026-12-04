@@ -424,6 +424,19 @@ func TestSignRejectsBeforeCA(t *testing.T) {
 			"absent.pub",
 		},
 		{
+			"an unreadable public key file",
+			func(t *testing.T, a *signArgs) {
+				if os.Getuid() == 0 {
+					t.Skip("root reads any file")
+				}
+				a.pubkey = writeFile(t, "locked.pub", ssh.MarshalAuthorizedKey(newPublicKey(t)))
+				if err := os.Chmod(a.pubkey, 0); err != nil {
+					t.Fatalf("chmod: %v", err)
+				}
+			},
+			"locked.pub",
+		},
+		{
 			"an empty public key file",
 			func(t *testing.T, a *signArgs) { a.pubkey = writeFile(t, "empty.pub", nil) },
 			"empty.pub",
