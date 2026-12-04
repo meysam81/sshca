@@ -202,7 +202,7 @@ func runSign(ctx context.Context, args []string, stdout io.Writer, known map[str
 	r.Now = time.Now()
 	c, err := cert.Issue(signer, r)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", ref, err)
 	}
 	return writeCert(dest, ssh.MarshalAuthorizedKey(c))
 }
@@ -232,8 +232,17 @@ func readPublicKey(path, dest string) (ssh.PublicKey, error) {
 }
 
 // writeCert puts data at dest whole or not at all: it is written beside dest,
-// with mode 0600, and renamed over it.
+// with mode 0600, and renamed over it. A dest that is a symlink, a device or a
+// pipe is written to in place instead, as a shell redirect would: renaming
+// over it would replace the link or the device itself.
 func writeCert(dest string, data []byte) error {
+	const inPlace = os.ModeSymlink | os.ModeDevice | os.ModeNamedPipe | os.ModeSocket
+	if info, err := os.Lstat(dest); err == nil && info.Mode()&inPlace != 0 {
+		if err := os.WriteFile(dest, data, 0o600); err != nil {
+			return fmt.Errorf("write certificate: %w", err)
+		}
+		return nil
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(dest), ".sshca-*")
 	if err != nil {
 		return fmt.Errorf("write certificate: %w", err)

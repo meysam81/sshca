@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
@@ -69,6 +70,8 @@ type kmsEndpoint struct {
 
 	mu    sync.Mutex
 	calls []kmsCall
+	// requests counts everything that arrived, KMS call or not.
+	requests atomic.Int32
 }
 
 func newKMSEndpoint(t *testing.T) *kmsEndpoint {
@@ -84,6 +87,7 @@ func newKMSEndpoint(t *testing.T) *kmsEndpoint {
 }
 
 func (e *kmsEndpoint) serve(w http.ResponseWriter, r *http.Request) {
+	e.requests.Add(1)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -163,19 +167,28 @@ func awsEnv(t *testing.T, url string) string {
 		}
 	}
 	for name, value := range map[string]string{
-		"AWS_ENDPOINT_URL":            url,
-		"AWS_ENDPOINT_URL_KMS":        url,
-		"AWS_REGION":                  "eu-central-1",
-		"AWS_DEFAULT_REGION":          "",
-		"AWS_ACCESS_KEY_ID":           "envkey",
-		"AWS_SECRET_ACCESS_KEY":       "envsecret",
-		"AWS_SESSION_TOKEN":           "",
-		"AWS_PROFILE":                 "",
-		"AWS_DEFAULT_PROFILE":         "",
-		"AWS_MAX_ATTEMPTS":            "1",
-		"AWS_EC2_METADATA_DISABLED":   "true",
-		"AWS_CONFIG_FILE":             configFile,
-		"AWS_SHARED_CREDENTIALS_FILE": credentialsFile,
+		"AWS_ENDPOINT_URL":      url,
+		"AWS_ENDPOINT_URL_KMS":  url,
+		"AWS_REGION":            "eu-central-1",
+		"AWS_DEFAULT_REGION":    "",
+		"AWS_ACCESS_KEY_ID":     "envkey",
+		"AWS_SECRET_ACCESS_KEY": "envsecret",
+		"AWS_SESSION_TOKEN":     "",
+		// Credential sources a CI runner or a container may have exported.
+		"AWS_CONTAINER_CREDENTIALS_FULL_URI":     "",
+		"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI": "",
+		"AWS_CONTAINER_AUTHORIZATION_TOKEN":      "",
+		"AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE": "",
+		"AWS_WEB_IDENTITY_TOKEN_FILE":            "",
+		"AWS_ROLE_ARN":                           "",
+		"AWS_ROLE_SESSION_NAME":                  "",
+		"AWS_CA_BUNDLE":                          "",
+		"AWS_PROFILE":                            "",
+		"AWS_DEFAULT_PROFILE":                    "",
+		"AWS_MAX_ATTEMPTS":                       "1",
+		"AWS_EC2_METADATA_DISABLED":              "true",
+		"AWS_CONFIG_FILE":                        configFile,
+		"AWS_SHARED_CREDENTIALS_FILE":            credentialsFile,
 	} {
 		t.Setenv(name, value)
 	}
@@ -277,6 +290,62 @@ func TestOpenNoCredentials(t *testing.T) {
 	}
 	if calls := endpoint.received(); len(calls) != 0 {
 		t.Errorf("%d calls reached the endpoint without credentials", len(calls))
+	}
+}
+
+// TestOpenIgnoresAmbientCredentialSources: the tests' environment is sealed.
+// A credential endpoint set on the machine (as on ECS, EKS or a CI runner) is
+// never contacted.
+func TestOpenIgnoresAmbientCredentialSources(t *testing.T) {
+	tests := []struct {
+		name string
+		// ambient sets what a machine with its own credentials has exported;
+		// url is a local stand-in for that machine's credential endpoint.
+		ambient func(t *testing.T, url string)
+	}{
+		{"a container credential endpoint", func(t *testing.T, url string) {
+			t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", url+"/creds")
+		}},
+		{"a web identity token", func(t *testing.T, _ string) {
+			tokenFile := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(tokenFile, []byte("token"), 0o600); err != nil {
+				t.Fatalf("write token: %v", err)
+			}
+			t.Setenv("AWS_WEB_IDENTITY_TOKEN_FILE", tokenFile)
+			t.Setenv("AWS_ROLE_ARN", "arn:aws:iam::111122223333:role/ambient")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var hits atomic.Int32
+			ambient := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				http.Error(w, "no", http.StatusForbidden)
+			}))
+			t.Cleanup(ambient.Close)
+			tt.ambient(t, ambient.URL)
+
+			endpoint := newKMSEndpoint(t)
+			awsEnv(t, endpoint.URL)
+			t.Setenv("AWS_ACCESS_KEY_ID", "")
+			t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+
+			_, err := awskms.Open(t.Context(), "alias/x")
+			if err == nil {
+				t.Fatal("Open succeeded without credentials")
+			}
+			// A web identity token would be traded at STS, which no local
+			// listener can observe: the error says where credentials were sought.
+			if strings.Contains(err.Error(), "STS") {
+				t.Errorf("credentials were sought at STS: %v", err)
+			}
+			if got := hits.Load(); got != 0 {
+				t.Errorf("the ambient credential endpoint was contacted %d times", got)
+			}
+			if got := endpoint.requests.Load(); got != 0 {
+				t.Errorf("%d requests reached the endpoint without credentials", got)
+			}
+		})
 	}
 }
 

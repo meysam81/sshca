@@ -82,6 +82,18 @@ type brokenSigner struct {
 
 func (s brokenSigner) Sign(io.Reader, []byte) (*ssh.Signature, error) { return nil, s.err }
 
+// lyingSigner advertises one key and signs with another.
+type lyingSigner struct {
+	advertised ssh.PublicKey
+	actual     ssh.Signer
+}
+
+func (s lyingSigner) PublicKey() ssh.PublicKey { return s.advertised }
+
+func (s lyingSigner) Sign(r io.Reader, data []byte) (*ssh.Signature, error) {
+	return s.actual.Sign(r, data)
+}
+
 // failingWriter fails every write.
 type failingWriter struct{ err error }
 
@@ -409,7 +421,7 @@ func TestSignRejectsBeforeCA(t *testing.T) {
 		{
 			"a bare ARN",
 			func(_ *testing.T, a *signArgs) { a.ca = "arn:aws:kms:eu-central-1:111122223333:key/abc" },
-			`unknown provider "arn", known: fake`,
+			`unknown provider "arn", known: fake; --ca is <provider>:<key reference>`,
 		},
 		{"an unknown provider", func(_ *testing.T, a *signArgs) { a.ca = "nope:x" }, `unknown provider "nope"`},
 		{
@@ -569,6 +581,9 @@ func TestSignLeavesOutAsItWas(t *testing.T) {
 				if !errors.Is(err, failure.want) {
 					t.Errorf("run error = %v, want %v", err, failure.want)
 				}
+				if err == nil || !strings.Contains(err.Error(), "fake:alias/ssh-ca") {
+					t.Errorf("run error = %v, want one naming fake:alias/ssh-ca", err)
+				}
 				if existing {
 					data, err := os.ReadFile(a.out)
 					if err != nil {
@@ -606,6 +621,88 @@ func TestSignReplacesOutWithMode0600(t *testing.T) {
 	assertNoLeftovers(t, filepath.Dir(a.out), filepath.Base(a.out))
 }
 
+// TestSignRefusesAnUnverifiableSignature: a CA that answers with a signature
+// its own public key does not verify yields no file, and the error names it.
+func TestSignRefusesAnUnverifiableSignature(t *testing.T) {
+	fake := newFakeCA(t)
+	fake.signer = lyingSigner{advertised: newSigner(t).PublicKey(), actual: newSigner(t)}
+	a := validSign(t)
+	err := run(t.Context(), a.args(), &bytes.Buffer{}, fake.providers())
+	if err == nil {
+		t.Fatal("run succeeded; want error")
+	}
+	for _, want := range []string{"fake:alias/ssh-ca", "verify"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("run error = %v, want one mentioning %q", err, want)
+		}
+	}
+	assertNoLeftovers(t, filepath.Dir(a.out))
+}
+
+// TestSignWritesThroughASymlink: a destination that is a symlink keeps being
+// one, and the certificate lands where it points, as with a shell redirect.
+func TestSignWritesThroughASymlink(t *testing.T) {
+	tests := []struct {
+		name string
+		// existing is what the link's target holds beforehand; "" for a
+		// link whose target does not exist yet.
+		existing string
+	}{
+		{"to an existing file", "old"},
+		{"to a file that does not exist yet", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := newFakeCA(t)
+			a := validSign(t)
+			target := filepath.Join(t.TempDir(), "managed-cert.pub")
+			if tt.existing != "" {
+				if err := os.WriteFile(target, []byte(tt.existing), 0o600); err != nil {
+					t.Fatalf("write target: %v", err)
+				}
+			}
+			if err := os.Symlink(target, a.out); err != nil {
+				t.Fatalf("symlink: %v", err)
+			}
+			if err := run(t.Context(), a.args(), &bytes.Buffer{}, fake.providers()); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			readCert(t, target)
+			info, err := os.Lstat(a.out)
+			if err != nil {
+				t.Fatalf("lstat: %v", err)
+			}
+			if info.Mode()&os.ModeSymlink == 0 {
+				t.Errorf("--out is no longer a symlink: %v", info.Mode())
+			}
+			assertNoLeftovers(t, filepath.Dir(a.out), filepath.Base(a.out))
+			assertNoLeftovers(t, filepath.Dir(target), filepath.Base(target))
+		})
+	}
+}
+
+// TestSignToADevice: a destination that is not a regular file is written to,
+// not replaced.
+func TestSignToADevice(t *testing.T) {
+	info, err := os.Stat(os.DevNull)
+	if err != nil || info.Mode().IsRegular() {
+		t.Skipf("%s is not a device here", os.DevNull)
+	}
+	fake := newFakeCA(t)
+	a := validSign(t)
+	a.out = os.DevNull
+	if runErr := run(t.Context(), a.args(), &bytes.Buffer{}, fake.providers()); runErr != nil {
+		t.Fatalf("run: %v", runErr)
+	}
+	after, err := os.Stat(os.DevNull)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if after.Mode() != info.Mode() {
+		t.Errorf("%s changed from %v to %v", os.DevNull, info.Mode(), after.Mode())
+	}
+}
+
 func TestSignUnwritableOut(t *testing.T) {
 	tests := []struct {
 		name string
@@ -621,6 +718,13 @@ func TestSignUnwritableOut(t *testing.T) {
 				t.Fatalf("mkdir: %v", err)
 			}
 			return path, []string{"taken"}
+		}},
+		{"a symlink into a directory that does not exist", func(t *testing.T, dir string) (string, []string) {
+			path := filepath.Join(dir, "link.pub")
+			if err := os.Symlink(filepath.Join(dir, "missing", "cert.pub"), path); err != nil {
+				t.Fatalf("symlink: %v", err)
+			}
+			return path, []string{"link.pub"}
 		}},
 	}
 	for _, tt := range tests {

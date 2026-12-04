@@ -2,8 +2,11 @@ package cert_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/meysam81/sshca/internal/cert"
 )
@@ -21,6 +24,8 @@ func FuzzRequest(f *testing.F) {
 	f.Add("root", "", "", int64(-1))
 	f.Add("permit-PTY", "a\x00b", "k", int64(1<<62))
 	f.Add("permit-pty", "a,b", "k", int64(time.Hour))
+	f.Add("", "a\u200bb", "k\u202e", int64(time.Hour))
+	f.Add("", "a\xffb", "k\xff", int64(time.Hour))
 
 	f.Fuzz(func(t *testing.T, extension, principal, keyID string, validity int64) {
 		r := req(t)
@@ -51,6 +56,11 @@ func FuzzRequest(f *testing.F) {
 		}
 		if len(c.Extensions) != len(r.Extensions) {
 			t.Fatalf("certificate grants %v, asked for %v", c.Extensions, r.Extensions)
+		}
+		for _, text := range []string{principal, keyID} {
+			if !utf8.ValidString(text) || strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) }) {
+				t.Fatalf("certificate issued for %q, which does not print as written", text)
+			}
 		}
 		if !slices.Equal(c.ValidPrincipals, r.Principals) || c.KeyId != keyID {
 			t.Fatalf("principals %v and key id %q, asked for %v and %q", c.ValidPrincipals, c.KeyId, r.Principals, keyID)

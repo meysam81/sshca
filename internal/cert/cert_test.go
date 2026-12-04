@@ -190,7 +190,32 @@ func TestIssueRejects(t *testing.T) {
 		{"comma in principal", func(r *cert.Request) { r.Principals = []string{"operator,deploy"} }, "separately"},
 		{"space in principal", func(r *cert.Request) { r.Principals = []string{"oper ator"} }, "principal"},
 		{"newline in principal", func(r *cert.Request) { r.Principals = []string{"operator\nroot"} }, "principal"},
+		{"NUL in principal", func(r *cert.Request) { r.Principals = []string{"oper\x00ator"} }, "principal"},
+		{"escape in principal", func(r *cert.Request) { r.Principals = []string{"oper\x1bator"} }, "principal"},
+		{"DEL in principal", func(r *cert.Request) { r.Principals = []string{"oper\x7fator"} }, "principal"},
+		{
+			"zero-width space in principal",
+			func(r *cert.Request) { r.Principals = []string{"oper\u200bator"} },
+			"principal",
+		},
+		{
+			"right-to-left override in principal",
+			func(r *cert.Request) { r.Principals = []string{"oper\u202eator"} },
+			"principal",
+		},
+		{
+			"non-breaking space in principal",
+			func(r *cert.Request) { r.Principals = []string{"oper\u00a0ator"} },
+			"principal",
+		},
+		{"invalid UTF-8 in principal", func(r *cert.Request) { r.Principals = []string{"oper\xffator"} }, "principal"},
 		{"empty key id", func(r *cert.Request) { r.KeyID = "" }, "key id"},
+		{"NUL in key id", func(r *cert.Request) { r.KeyID = "ali\x00ce" }, "key id"},
+		{"escape in key id", func(r *cert.Request) { r.KeyID = "ali\x1b[2Jce" }, "key id"},
+		{"tab in key id", func(r *cert.Request) { r.KeyID = "ali\tce" }, "key id"},
+		{"right-to-left override in key id", func(r *cert.Request) { r.KeyID = "ali\u202ece" }, "key id"},
+		{"zero-width space in key id", func(r *cert.Request) { r.KeyID = "ali\u200bce" }, "key id"},
+		{"invalid UTF-8 in key id", func(r *cert.Request) { r.KeyID = "ali\xffce" }, "key id"},
 		{
 			"control character in key id",
 			func(r *cert.Request) { r.KeyID = "alice\nAccepted publickey for root" },
@@ -251,6 +276,20 @@ func TestIssueAcceptsKeyIDWithSpacesAndColons(t *testing.T) {
 	}
 	if c.KeyId != r.KeyID {
 		t.Errorf("KeyId = %q, want %q", c.KeyId, r.KeyID)
+	}
+}
+
+// TestIssueAcceptsNonASCII: names outside ASCII are text like any other.
+func TestIssueAcceptsNonASCII(t *testing.T) {
+	r := req(t)
+	r.Principals = []string{"jürgen", "операторы", "运维"}
+	r.KeyID = "jürgen's laptop — 2026"
+	c, err := cert.Issue(newSigner(t), r)
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if !slices.Equal(c.ValidPrincipals, r.Principals) || c.KeyId != r.KeyID {
+		t.Errorf("certificate carries %v and %q, want %v and %q", c.ValidPrincipals, c.KeyId, r.Principals, r.KeyID)
 	}
 }
 

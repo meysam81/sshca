@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -25,6 +26,7 @@ func TestParseCARef(t *testing.T) {
 		{"awskms:" + uuid, "awskms", uuid, uuid},
 		{"x:a/b/", "x", "a/b/", "a/b/"},
 		{"x:/", "x", "/", "/"},
+		{"x:kľúč/ключ", "x", "kľúč/ключ", "ключ"},
 		{"gcpkms:projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1", "gcpkms",
 			"projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1", "1"},
 	}
@@ -60,6 +62,11 @@ func TestParseCARefRejects(t *testing.T) {
 		{"space in the provider", "aws kms:alias/a"},
 		{"trailing newline", "awskms:alias/a\n"},
 		{"non-breaking space", "awskms:alias/a\u00a0b"},
+		{"zero-width space", "awskms:alias/a\u200bb"},
+		{"right-to-left override", "awskms:alias/a\u202eb"},
+		{"byte order mark", "\ufeffawskms:alias/a"},
+		{"invalid UTF-8", "awskms:alias/a\xffb"},
+		{"escape", "awskms:alias/a\x1bb"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -90,7 +97,7 @@ func TestOpenUnknownProvider(t *testing.T) {
 	if err == nil {
 		t.Fatal("open succeeded; want error")
 	}
-	for _, want := range []string{`unknown provider "arn"`, "awskms, zeta"} {
+	for _, want := range []string{`unknown provider "arn"`, "awskms, zeta", "<provider>:<key reference>"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("open error = %v, want one mentioning %q", err, want)
 		}
@@ -156,7 +163,7 @@ func FuzzParseCARef(f *testing.F) {
 		"awskms:alias/ssh-ca-operator",
 		"awskms:arn:aws:kms:eu-central-1:111122223333:key/1234abcd",
 		"alias/ssh-ca", ":", "awskms:", ":x", "a:b\n", "a b:c", "x:a/b/", "x:/", "",
-		"awskms:alias/a\u00a0b", "\x00:\x00",
+		"awskms:alias/a\u00a0b", "\x00:\x00", "a:b\u200bc", "a:b\xffc", "a:\u202eb",
 	} {
 		f.Add(seed)
 	}
@@ -181,9 +188,12 @@ func FuzzParseCARef(f *testing.F) {
 		if comment == "" {
 			t.Fatalf("parseCARef(%q) has an empty comment", s)
 		}
-		for _, part := range []string{s, comment} {
-			if strings.ContainsFunc(part, unicode.IsSpace) || strings.ContainsFunc(part, unicode.IsControl) {
-				t.Fatalf("parseCARef(%q) accepted whitespace or a control character in %q", s, part)
+		if !utf8.ValidString(s) {
+			t.Fatalf("parseCARef(%q) accepted invalid UTF-8", s)
+		}
+		for _, r := range s {
+			if r == ' ' || !unicode.IsPrint(r) {
+				t.Fatalf("parseCARef(%q) accepted %U, which does not print as written", s, r)
 			}
 		}
 	})

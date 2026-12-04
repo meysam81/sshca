@@ -31,7 +31,8 @@ sshca sign --ca awskms:alias/ssh-ca --pubkey ~/.ssh/id_ed25519.pub \
 ```
 
 Writes `~/.ssh/id_ed25519-cert.pub` (override with `--out`). The file is
-written whole or not at all, with mode `0600`.
+written whole or not at all, with mode `0600`, replacing a file already there.
+An `--out` that is a symlink or a device is written to in place instead.
 
 | Flag          | Meaning                                                                          |
 | ------------- | -------------------------------------------------------------------------------- |

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -65,8 +66,8 @@ func (r Request) Validate() error {
 	switch {
 	case r.KeyID == "":
 		return errors.New("key id is required")
-	case strings.ContainsFunc(r.KeyID, unicode.IsControl):
-		return fmt.Errorf("key id %q must not contain control characters", r.KeyID)
+	case unprintable(r.KeyID):
+		return fmt.Errorf("key id %q must be text that prints as written, without control characters", r.KeyID)
 	case r.Validity < time.Second:
 		return fmt.Errorf("validity must be at least 1s, got %s", r.Validity)
 	case r.Now.IsZero():
@@ -90,10 +91,17 @@ func validatePrincipal(p string) error {
 		return errors.New("a principal must not be empty")
 	case strings.Contains(p, ","):
 		return fmt.Errorf("principal %q contains a comma, give each principal separately", p)
-	case strings.ContainsFunc(p, unicode.IsSpace), strings.ContainsFunc(p, unicode.IsControl):
-		return fmt.Errorf("principal %q must not contain whitespace or control characters", p)
+	case unprintable(p), strings.Contains(p, " "):
+		return fmt.Errorf("principal %q must be text that prints as written, without whitespace", p)
 	}
 	return nil
+}
+
+// unprintable reports whether s holds anything a terminal or a log would not
+// show as written: invalid UTF-8, control characters, invisible ones (a
+// zero-width space, a direction override), or whitespace other than a space.
+func unprintable(s string) bool {
+	return !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 func validExtension(name string) bool {
