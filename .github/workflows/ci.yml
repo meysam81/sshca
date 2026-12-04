@@ -116,6 +116,7 @@ jobs:
           go-version-file: go.mod
       - run: go test -run='^$' -fuzz='^FuzzRequest$' -fuzztime=20s ./internal/cert
       - run: go test -run='^$' -fuzz='^FuzzParseCARef$' -fuzztime=20s ./cmd/sshca
+      - run: go test -run='^$' -fuzz='^FuzzSignP384Signature$' -fuzztime=20s ./internal/awskms
 
   # The one check a branch ruleset needs to require. It passes only when every
   # job it needs succeeded (a skipped or cancelled job is a failure), and it

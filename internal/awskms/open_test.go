@@ -3,15 +3,18 @@ package awskms_test
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -65,15 +68,15 @@ type kmsCall struct {
 }
 
 // kmsEndpoint is an HTTP server that speaks enough of the KMS wire protocol
-// for the signer, backed by a local Ed25519 key.
+// for the signer, backed by a local key.
 type kmsEndpoint struct {
 	*httptest.Server
-	key ed25519.PrivateKey
+	key crypto.Signer
 	// notFound makes every call fail as KMS does for an unknown key.
 	notFound bool
 	// signWith, when set, signs in place of key: KMS answering with another
 	// key than the one it advertised.
-	signWith ed25519.PrivateKey
+	signWith crypto.Signer
 
 	mu    sync.Mutex
 	calls []kmsCall
@@ -81,13 +84,16 @@ type kmsEndpoint struct {
 	requests atomic.Int32
 }
 
+// newKMSEndpoint serves an Ed25519 key.
 func newKMSEndpoint(t *testing.T) *kmsEndpoint {
 	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("generate key: %v", err)
-	}
-	e := &kmsEndpoint{key: priv}
+	return newKMSEndpointFor(t, types.KeySpecEccNistEdwards25519)
+}
+
+// newKMSEndpointFor serves a key of the kind spec names.
+func newKMSEndpointFor(t *testing.T, spec types.KeySpec) *kmsEndpoint {
+	t.Helper()
+	e := &kmsEndpoint{key: newKey(t, spec)}
 	e.Server = httptest.NewServer(http.HandlerFunc(e.serve))
 	t.Cleanup(e.Close)
 	return e
@@ -129,7 +135,7 @@ func (e *kmsEndpoint) serve(w http.ResponseWriter, r *http.Request) {
 		answer = kmsPublicKey{
 			KeyID:     body.KeyID,
 			PublicKey: der,
-			KeySpec:   string(types.KeySpecEccNistEdwards25519),
+			KeySpec:   string(keySpec(e.key)),
 			KeyUsage:  string(types.KeyUsageTypeSignVerify),
 		}
 	case call.target == "Sign":
@@ -137,11 +143,15 @@ func (e *kmsEndpoint) serve(w http.ResponseWriter, r *http.Request) {
 		if e.signWith != nil {
 			key = e.signWith
 		}
-		answer = kmsSignature{
-			KeyID:            body.KeyID,
-			Signature:        ed25519.Sign(key, body.Message),
-			SigningAlgorithm: body.SigningAlgorithm,
+		sig, err := kmsSign(
+			key, body.Message, types.MessageType(body.MessageType), types.SigningAlgorithmSpec(body.SigningAlgorithm),
+		)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			answer = kmsFailure{Type: "ValidationException", Message: err.Error()}
+			break
 		}
+		answer = kmsSignature{KeyID: body.KeyID, Signature: sig, SigningAlgorithm: body.SigningAlgorithm}
 	default:
 		w.WriteHeader(http.StatusBadRequest)
 		answer = kmsFailure{Type: "UnknownOperationException", Message: call.target}
@@ -268,41 +278,88 @@ func operatorRequest(t *testing.T) cert.Request {
 	}
 }
 
+// keyKinds are the kinds of KMS key the provider signs with, and how each
+// shows up in a certificate and in the request KMS receives.
+var keyKinds = []struct {
+	spec        types.KeySpec
+	format      string
+	messageType string
+}{
+	{types.KeySpecEccNistEdwards25519, ssh.KeyAlgoED25519, "RAW"},
+	{types.KeySpecEccNistP384, ssh.KeyAlgoECDSA384, "DIGEST"},
+}
+
 // TestOpenIssuesACertificate runs the whole path a real mint takes, short of
 // AWS itself: the provider opens the key through the SDK, KMS signs the
 // certificate, and the certificate verifies against the key KMS advertised.
 func TestOpenIssuesACertificate(t *testing.T) {
-	endpoint := newKMSEndpoint(t)
-	awsEnv(t, endpoint.URL)
-	ca, err := ssh.NewPublicKey(endpoint.key.Public())
-	if err != nil {
-		t.Fatalf("CA public key: %v", err)
-	}
+	for _, kind := range keyKinds {
+		t.Run(string(kind.spec), func(t *testing.T) {
+			endpoint := newKMSEndpointFor(t, kind.spec)
+			awsEnv(t, endpoint.URL)
+			ca, err := ssh.NewPublicKey(endpoint.key.Public())
+			if err != nil {
+				t.Fatalf("CA public key: %v", err)
+			}
 
-	signer, err := awskms.Open(t.Context(), "alias/ssh-ca-operator")
+			signer, err := awskms.Open(t.Context(), "alias/ssh-ca-operator")
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			c, err := cert.Issue(signer, operatorRequest(t))
+			if err != nil {
+				t.Fatalf("Issue: %v", err)
+			}
+			if !bytes.Equal(c.SignatureKey.Marshal(), ca.Marshal()) {
+				t.Error("the certificate is not signed by the KMS key")
+			}
+			if c.Signature.Format != kind.format {
+				t.Errorf("Signature.Format = %q, want %q", c.Signature.Format, kind.format)
+			}
+			if got := c.Type(); got != ssh.CertAlgoED25519v01 {
+				t.Errorf("certificate type = %q, want %q (the certified key is Ed25519)", got, ssh.CertAlgoED25519v01)
+			}
+			checker := &ssh.CertChecker{
+				IsUserAuthority: func(k ssh.PublicKey) bool { return bytes.Equal(k.Marshal(), ca.Marshal()) },
+				Clock:           time.Now,
+			}
+			if err := checker.CheckCert("operator", c); err != nil {
+				t.Errorf("CheckCert(operator): %v", err)
+			}
+			calls := endpoint.received()
+			if len(calls) != 2 || calls[1].target != "Sign" || calls[1].body.MessageType != kind.messageType {
+				t.Errorf("calls = %+v, want GetPublicKey then one %s Sign", calls, kind.messageType)
+			}
+			assertOpenSSHReadsTheCertificate(t, c, ca, kind.format)
+		})
+	}
+}
+
+// assertOpenSSHReadsTheCertificate hands the certificate to the real
+// ssh-keygen. It is skipped where OpenSSH is not installed.
+func assertOpenSSHReadsTheCertificate(t *testing.T, c *ssh.Certificate, ca ssh.PublicKey, format string) {
+	t.Helper()
+	bin, err := exec.LookPath("ssh-keygen")
 	if err != nil {
-		t.Fatalf("Open: %v", err)
+		t.Log("ssh-keygen not found; skipping the OpenSSH check")
+		return
 	}
-	c, err := cert.Issue(signer, operatorRequest(t))
+	path := filepath.Join(t.TempDir(), "id-cert.pub")
+	if werr := os.WriteFile(path, ssh.MarshalAuthorizedKey(c), 0o600); werr != nil {
+		t.Fatalf("write certificate: %v", werr)
+	}
+	out, err := exec.CommandContext(t.Context(), bin, "-L", "-f", path).CombinedOutput() //nolint:gosec // fixed binary, test path
 	if err != nil {
-		t.Fatalf("Issue: %v", err)
+		t.Fatalf("ssh-keygen -L: %v\n%s", err, out)
 	}
-	if !bytes.Equal(c.SignatureKey.Marshal(), ca.Marshal()) {
-		t.Error("the certificate is not signed by the KMS key")
-	}
-	if c.Signature.Format != ssh.KeyAlgoED25519 {
-		t.Errorf("Signature.Format = %q, want %q", c.Signature.Format, ssh.KeyAlgoED25519)
-	}
-	checker := &ssh.CertChecker{
-		IsUserAuthority: func(k ssh.PublicKey) bool { return bytes.Equal(k.Marshal(), ca.Marshal()) },
-		Clock:           time.Now,
-	}
-	if err := checker.CheckCert("operator", c); err != nil {
-		t.Errorf("CheckCert(operator): %v", err)
-	}
-	calls := endpoint.received()
-	if len(calls) != 2 || calls[1].target != "Sign" || calls[1].body.MessageType != "RAW" {
-		t.Errorf("calls = %+v, want GetPublicKey then one RAW Sign", calls)
+	for _, want := range []string{
+		"Type: ssh-ed25519-cert-v01@openssh.com user certificate",
+		ssh.FingerprintSHA256(ca) + " (using " + format + ")",
+		"permit-pty",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("ssh-keygen -L output lacks %q:\n%s", want, out)
+		}
 	}
 }
 
@@ -310,25 +367,71 @@ func TestOpenIssuesACertificate(t *testing.T) {
 // one it advertised (an alias moved between the two calls), no certificate
 // comes out.
 func TestOpenRefusesAnotherKeysSignature(t *testing.T) {
-	endpoint := newKMSEndpoint(t)
-	_, other, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("generate key: %v", err)
-	}
-	endpoint.signWith = other
-	awsEnv(t, endpoint.URL)
+	for _, kind := range keyKinds {
+		t.Run(string(kind.spec), func(t *testing.T) {
+			endpoint := newKMSEndpointFor(t, kind.spec)
+			endpoint.signWith = newKey(t, kind.spec)
+			awsEnv(t, endpoint.URL)
 
-	signer, err := awskms.Open(t.Context(), "alias/ssh-ca-operator")
-	if err != nil {
-		t.Fatalf("Open: %v", err)
+			signer, err := awskms.Open(t.Context(), "alias/ssh-ca-operator")
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			c, err := cert.Issue(signer, operatorRequest(t))
+			if err == nil || !strings.Contains(err.Error(), "verify") {
+				t.Errorf("Issue error = %v, want one mentioning verify", err)
+			}
+			if c != nil {
+				t.Error("Issue returned a certificate with its error")
+			}
+		})
 	}
-	c, err := cert.Issue(signer, operatorRequest(t))
-	if err == nil || !strings.Contains(err.Error(), "verify") {
-		t.Errorf("Issue error = %v, want one mentioning verify", err)
+}
+
+// TestOpenLargeCertificate: a certificate whose signed part is over 4096
+// bytes. KMS hashes a raw message only up to that size. A P-384 key is sent a
+// digest and signs anything; an Ed25519 key must be sent the message itself,
+// so KMS refuses and the error says so.
+func TestOpenLargeCertificate(t *testing.T) {
+	large := func(t *testing.T) cert.Request {
+		t.Helper()
+		r := operatorRequest(t)
+		r.Principals = nil
+		for i := range 200 {
+			r.Principals = append(r.Principals, fmt.Sprintf("principal-%03d-with-a-long-enough-name", i))
+		}
+		return r
 	}
-	if c != nil {
-		t.Error("Issue returned a certificate with its error")
-	}
+	t.Run("P-384 signs it", func(t *testing.T) {
+		endpoint := newKMSEndpointFor(t, types.KeySpecEccNistP384)
+		awsEnv(t, endpoint.URL)
+		signer, err := awskms.Open(t.Context(), "alias/x")
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		c, err := cert.Issue(signer, large(t))
+		if err != nil {
+			t.Fatalf("Issue: %v", err)
+		}
+		if len(c.ValidPrincipals) != 200 {
+			t.Errorf("%d principals, want 200", len(c.ValidPrincipals))
+		}
+	})
+	t.Run("Ed25519 is refused by KMS", func(t *testing.T) {
+		endpoint := newKMSEndpoint(t)
+		awsEnv(t, endpoint.URL)
+		signer, err := awskms.Open(t.Context(), "alias/x")
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		c, err := cert.Issue(signer, large(t))
+		if err == nil || !strings.Contains(err.Error(), "kms sign alias/x") {
+			t.Errorf("Issue error = %v, want one mentioning kms sign alias/x", err)
+		}
+		if c != nil {
+			t.Error("Issue returned a certificate with its error")
+		}
+	})
 }
 
 // TestOpenProfileWinsOverStaticKeys: a caller who names a profile means it,
