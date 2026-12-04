@@ -1,0 +1,29 @@
+# Changelog
+
+## 0.0.1 (2026-12-03)
+
+
+### Features
+
+* sshca, an OpenSSH certificate signer backed by AWS KMS ([f6b53a3](https://github.com/meysam81/sshca/commit/f6b53a346142dcf9aaa96bb9723665257b8e6710))
+
+
+### Bug Fixes
+
+* **cert:** Validate rejects an empty principal ([#6](https://github.com/meysam81/sshca/issues/6)) ([ede1224](https://github.com/meysam81/sshca/commit/ede1224a49d5544105954845dcef93452c11c2f6))
+
+
+### Build & Dependencies
+
+* **deps:** update actions/setup-go action to v7.1.0 ([74e5b32](https://github.com/meysam81/sshca/commit/74e5b3264c684aa9aaa349dd60d3e25560ac5adc))
+
+
+### Chores
+
+* prepare release 0.0.1 ([94be592](https://github.com/meysam81/sshca/commit/94be59285f7e09a061c037b72074bd73dd267c1c))
+
+
+### CI
+
+* harden workflows, lint rules and repository hygiene ([#3](https://github.com/meysam81/sshca/issues/3)) ([837c1bb](https://github.com/meysam81/sshca/commit/837c1bb2e47cc706e48d1941e59bad74245acbe7))
+* release pipeline and sshca version ([#4](https://github.com/meysam81/sshca/issues/4)) ([965aef8](https://github.com/meysam81/sshca/commit/965aef847dc99ec8f0f55ff3536bed29f17845f7))
