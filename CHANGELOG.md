@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.3](https://github.com/meysam81/sshca/compare/v0.0.2...v0.0.3) (2026-12-05)
+
+
+### Bug Fixes
+
+* **awskms:** bound the numbers of a P-384 signature ([#10](https://github.com/meysam81/sshca/issues/10)) ([9e77f5a](https://github.com/meysam81/sshca/commit/9e77f5af37d80f0f61754bd715205d0c5b7888b7))
+
 ## [0.0.2](https://github.com/meysam81/sshca/compare/v0.0.1...v0.0.2) (2026-12-04)
 
 
