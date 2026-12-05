@@ -21,6 +21,10 @@ import (
 	"github.com/meysam81/sshca/internal/awskms"
 )
 
+// p384Order is the order of the P-384 group: r and s of a signature are in
+// [1, p384Order-1].
+var p384Order = elliptic.P384().Params().N
+
 // derSignature is the ASN.1 form KMS returns an ECDSA signature in.
 type derSignature struct{ R, S *big.Int }
 
@@ -208,6 +212,11 @@ func TestSignP384EncodesTheSignatureForSSH(t *testing.T) {
 		want string // hex of the SSH signature blob
 	}{
 		{"small values", big.NewInt(1), big.NewInt(2), "00000001" + "01" + "00000001" + "02"},
+		{
+			"the largest valid values",
+			new(big.Int).Sub(p384Order, big.NewInt(1)), new(big.Int).Sub(p384Order, big.NewInt(1)),
+			strings.Repeat("00000031"+"00"+hex.EncodeToString(new(big.Int).Sub(p384Order, big.NewInt(1)).Bytes()), 2),
+		},
 		{"a set high bit gets a zero byte", big.NewInt(0x80), big.NewInt(0xff), "00000002" + "0080" + "00000002" + "00ff"},
 		{
 			"full-width values",
@@ -257,6 +266,21 @@ func TestSignP384RejectsMalformed(t *testing.T) {
 		{"negative r", func(t *testing.T) []byte { return mustDER(t, big.NewInt(-7), big.NewInt(9)) }},
 		{"negative s", func(t *testing.T) []byte { return mustDER(t, big.NewInt(7), big.NewInt(-9)) }},
 		{"three integers", threeIntegers},
+		// A valid r and s are below the order of the curve.
+		{"r equal to the curve order", func(t *testing.T) []byte { return mustDER(t, p384Order, big.NewInt(9)) }},
+		{"s equal to the curve order", func(t *testing.T) []byte { return mustDER(t, big.NewInt(7), p384Order) }},
+		{
+			"s above the curve order",
+			func(t *testing.T) []byte {
+				return mustDER(t, big.NewInt(7), new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 384), big.NewInt(1)))
+			},
+		},
+		{
+			"r of three megabytes",
+			func(t *testing.T) []byte {
+				return mustDER(t, new(big.Int).Lsh(big.NewInt(1), 8*3_000_000), big.NewInt(9))
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
