@@ -1,26 +1,87 @@
-# sshca
+<h1 align="center">sshca</h1>
 
-[![CI](https://img.shields.io/github/actions/workflow/status/meysam81/sshca/ci.yml?branch=main&label=CI&logo=githubactions&logoColor=white&style=flat-square)](https://github.com/meysam81/sshca/actions/workflows/ci.yml)
-[![Go Reference](https://img.shields.io/badge/pkg.go.dev-reference-007d9c?logo=go&logoColor=white&style=flat-square)](https://pkg.go.dev/github.com/meysam81/sshca)
-[![Go Report Card](https://goreportcard.com/badge/github.com/meysam81/sshca?style=flat-square)](https://goreportcard.com/report/github.com/meysam81/sshca)
-[![Go Version](https://img.shields.io/github/go-mod/go-version/meysam81/sshca?logo=go&logoColor=white&style=flat-square)](go.mod)
-[![Latest Release](https://img.shields.io/github/v/release/meysam81/sshca?logo=github&label=release&style=flat-square)](https://github.com/meysam81/sshca/releases/latest)
-[![License](https://img.shields.io/github/license/meysam81/sshca?style=flat-square)](LICENSE)
-[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-FE5196?logo=conventionalcommits&logoColor=white&style=flat-square)](https://www.conventionalcommits.org)
-[![Renovate](https://img.shields.io/badge/renovate-enabled-1f8b4c?logo=renovatebot&logoColor=white&style=flat-square)](https://developer.mend.io/github/meysam81/sshca)
+<p align="center">
+  <strong>Signs short-lived OpenSSH user certificates with a CA key that never leaves the service holding it; today that is AWS KMS. One small command: no server to run, and no CA private key on anyone's disk.</strong>
+</p>
 
-`sshca` signs short-lived OpenSSH user certificates with a CA key that never
-leaves the service holding it: `sshca` only asks that service to sign. The key
-can live at any supported [provider](#providers). AWS KMS is the first.
+<p align="center">
+  <a href="https://github.com/meysam81/sshca/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/meysam81/sshca/ci.yml?branch=main&label=CI&logo=githubactions&logoColor=white&style=flat-square"></a>
+  <a href="https://github.com/meysam81/sshca/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/meysam81/sshca?label=release&logo=github&style=flat-square"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/meysam81/sshca?style=flat-square"></a>
+  <a href="https://developer.mend.io/github/meysam81/sshca"><img alt="Renovate" src="https://img.shields.io/badge/renovate-enabled-1f8b4c?logo=renovatebot&logoColor=white&style=flat-square"></a>
+  <br>
+  <a href="go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/meysam81/sshca?logo=go&logoColor=white&style=flat-square"></a>
+  <a href="#providers"><img alt="CA key held in AWS KMS" src="https://img.shields.io/badge/CA%20key-AWS%20KMS-FF9900?style=flat-square"></a>
+  <a href="#install"><img alt="Binaries for Linux, macOS and Windows" src="https://img.shields.io/badge/binaries-linux%20%7C%20macOS%20%7C%20windows-2496ED?style=flat-square"></a>
+</p>
 
-## Print the CA public key
+An SSH certificate authority lets a server trust one CA key instead of a list
+of everyone's public keys, and lets you hand out access that expires on its
+own. The usual way to run one is `ssh-keygen -s` with the CA private key in a
+file: whoever copies that file can sign a certificate for any user, for any
+length of time, and nothing records it.
 
-```sh
-sshca pubkey --ca awskms:alias/ssh-ca
+`sshca` does the same signing with the key held at a
+[provider](#providers), and only asks the provider to sign. With AWS KMS, who
+may sign is the key policy, and
+[CloudTrail records every call](https://docs.aws.amazon.com/kms/latest/developerguide/logging-using-cloudtrail.html).
+
+```console
+$ sshca sign --ca awskms:alias/ssh-ca --pubkey ~/.ssh/id_ed25519.pub \
+    --principal alice --validity 8h --key-id alice@laptop \
+    --extension permit-pty --extension permit-port-forwarding
+
+$ ssh-keygen -L -f ~/.ssh/id_ed25519-cert.pub
+        Type: ssh-ed25519-cert-v01@openssh.com user certificate
+        Public key: ED25519-CERT SHA256:KR/eSr9SULtqM4ch4QPfNQI0/F13EnhPFoivo2LbMHM
+        Signing CA: ED25519 SHA256:zragBHzTT9MZ1HfpceLNo3D6ns2Hz0rZiiVuiE3S5h0 (using ssh-ed25519)
+        Key ID: "alice@laptop"
+        Serial: 12500298261224038718
+        Valid: from 2026-12-10T08:09:14 to 2026-12-10T16:14:14
+        Principals:
+                alice
+        Critical Options: (none)
+        Extensions:
+                permit-port-forwarding
+                permit-pty
 ```
 
-Prints a line in `authorized_keys` format for `TrustedUserCAKeys`. Its comment
-is the last path segment of the key reference, here `ssh-ca`.
+That certificate is real output of the `sign` command, made with a throwaway
+local key standing in for KMS.
+
+## Quick start
+
+You need a KMS key of spec `ECC_NIST_EDWARDS25519` or `ECC_NIST_P384`, AWS
+credentials allowed to call `kms:GetPublicKey` and `kms:Sign` on it, and
+`sshca` on your `PATH` (see [Install](#install)).
+
+1. Print the CA public key:
+
+   ```sh
+   sshca pubkey --ca awskms:alias/ssh-ca
+   ```
+
+   It prints one line in `authorized_keys` format. Its comment is the last
+   path segment of the key reference, here `ssh-ca`.
+
+2. On each server, save that line to a file and name the file in
+   `sshd_config`, then reload `sshd`:
+
+   ```text
+   TrustedUserCAKeys /etc/ssh/ssh-ca.pub
+   ```
+
+3. Sign your own public key with the command under
+   [Sign a certificate](#sign-a-certificate). The certificate is written next
+   to the key, as `~/.ssh/id_ed25519-cert.pub`.
+
+4. Log in. `ssh` offers the certificate that sits next to the key, and with
+   its default settings the server accepts it when one of the principals is
+   the account you log in to:
+
+   ```sh
+   ssh alice@server
+   ```
 
 ## Sign a certificate
 
@@ -43,6 +104,10 @@ An `--out` that is a symlink or a device is written to in place instead.
 | `--key-id`    | Recorded by the SSH server in its log at every login                             |
 | `--extension` | A permission to grant. Repeat the flag. None by default                          |
 | `--out`       | Where the certificate goes. Default: the public key's path, `.pub` → `-cert.pub` |
+
+`--ca`, `--pubkey`, `--key-id`, `--validity` and at least one `--principal`
+are required. A request that fails these checks is refused before the
+provider is contacted.
 
 ### Extensions
 
@@ -84,20 +149,10 @@ and OpenSSH's own apply (256 principals, for one).
 (`AWS_PROFILE`, `AWS_REGION`). A set `AWS_PROFILE` wins over static `AWS_*`
 keys in the environment.
 
-### Adding a provider
-
 A provider is one function that turns a key reference into an
-[`ssh.Signer`](https://pkg.go.dev/golang.org/x/crypto/ssh#Signer). Nothing
+[`ssh.Signer`](https://pkg.go.dev/golang.org/x/crypto/ssh#Signer), and nothing
 else in `sshca` knows where the key lives.
-
-1. Add a package under `internal/` that exports
-   `func Open(ctx context.Context, ref string) (ssh.Signer, error)`.
-   `internal/awskms` is the model.
-2. Register it under its prefix in `providers` in `cmd/sshca/main.go`.
-3. Allow its SDK in the `depguard` list of `.golangci.yml`.
-4. Add its row to the table above.
-5. Test it offline. CI holds every package to 95 % statement coverage, and no
-   test may reach a real service.
+[CONTRIBUTING.md](CONTRIBUTING.md#adding-a-provider) has the steps to add one.
 
 ## Design notes
 
@@ -139,3 +194,18 @@ Or check the provenance of an archive with the GitHub CLI:
 ```sh
 gh attestation verify sshca_linux_amd64.tar.gz --repo meysam81/sshca
 ```
+
+## Contributing and security
+
+Bug reports and fixes are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Please report vulnerabilities privately, as [SECURITY.md](SECURITY.md)
+describes.
+
+## License
+
+[Apache-2.0](LICENSE).
+
+---
+
+If sshca is useful to you, a [star](https://github.com/meysam81/sshca) helps
+other people find it.
