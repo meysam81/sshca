@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.0.4](https://github.com/meysam81/sshca/compare/v0.0.3...v0.0.4) (2026-12-10)
+
+
+### Build & Dependencies
+
+* **deps:** update actions/setup-go action to v7.1.0 ([#13](https://github.com/meysam81/sshca/issues/13)) ([266180d](https://github.com/meysam81/sshca/commit/266180d000b1987136fa690b17ae31543f447182))
+* **deps:** update non-major dependencies ([#12](https://github.com/meysam81/sshca/issues/12)) ([4fd8094](https://github.com/meysam81/sshca/commit/4fd8094485b71b0c3d8c529dd9b8b58eaf576a35))
+
+
+### Chores
+
+* **build:** move main to root & upgrade to go v1.27.5 ([a6b3949](https://github.com/meysam81/sshca/commit/a6b39495cd33da73d7e45eb540e42cc3ed4f886c))
+
+
+### Documentation
+
+* lead the README with why sshca exists, add a quick start and CONTRIBUTING ([#15](https://github.com/meysam81/sshca/issues/15)) ([c032a35](https://github.com/meysam81/sshca/commit/c032a353054695f09e88082e99a852c8b69c5242))
+
 ## [0.0.3](https://github.com/meysam81/sshca/compare/v0.0.2...v0.0.3) (2026-12-05)
 
 
