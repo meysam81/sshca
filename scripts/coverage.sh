@@ -5,7 +5,8 @@
 #   scripts/coverage.sh [floor]    (default 95)
 #
 # A package without tests fails too: it would otherwise pass by not being
-# measured.
+# measured. The module root is exempt: it holds only the main that calls
+# cmd/sshca.
 set -euo pipefail
 
 floor=${1:-95}
@@ -16,7 +17,8 @@ if ! out=$(go test -race -covermode=atomic -coverprofile=coverage.txt ./... 2>&1
 fi
 echo "$out"
 
-echo "$out" | awk -v floor="$floor" '
+echo "$out" | awk -v floor="$floor" -v root="$(go list -m)" '
+  $1 == root || $2 == root { next }
   /\[no test files\]/ || /^[ \t]/ {
     for (i = 1; i <= NF; i++) if ($i ~ /\//) { printf "FAIL %s has no tests\n", $i; break }
     bad = 1

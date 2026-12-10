@@ -1,5 +1,5 @@
-// Command sshca signs OpenSSH user certificates with a CA key that stays at
-// the provider holding it.
+// Package sshca is the sshca command line: it signs OpenSSH user certificates
+// with a CA key that stays at the provider holding it.
 //
 // Usage:
 //
@@ -7,7 +7,7 @@
 //	sshca sign --ca awskms:alias/ssh-ca --pubkey ~/.ssh/id_ed25519.pub \
 //	    --principal alice --validity 8h --key-id alice@laptop \
 //	    --extension permit-pty
-package main
+package sshca
 
 import (
 	"bytes"
@@ -30,7 +30,7 @@ import (
 
 const usage = "usage: sshca pubkey|sign|version [flags]"
 
-// Set at release time: -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
+// Build details, set by Main.
 var (
 	version = "dev"
 	commit  = "none"
@@ -45,7 +45,12 @@ type opener func(ctx context.Context, ref string) (ssh.Signer, error)
 // Adding a provider is one package under internal/ and one line here.
 var providers = map[string]opener{"awskms": awskms.Open}
 
-func main() { os.Exit(realMain(os.Args[1:], os.Stdout, os.Stderr)) }
+// Main runs sshca with the arguments of the process and returns its exit
+// code. v, c and d are the version, commit and build date to report.
+func Main(v, c, d string) int {
+	version, commit, date = v, c, d
+	return realMain(os.Args[1:], os.Stdout, os.Stderr)
+}
 
 // realMain runs the command line args and returns the process exit code.
 func realMain(args []string, stdout, stderr io.Writer) int {

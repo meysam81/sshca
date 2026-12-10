@@ -15,7 +15,7 @@ coordination saves both of us time.
 You need Go, at the version `go.mod` names.
 
 ```sh
-go build ./cmd/sshca   # the sshca binary
+go build               # the sshca binary
 scripts/coverage.sh    # tests with the race detector and the coverage floor
 golangci-lint run      # the linters CI runs
 ```

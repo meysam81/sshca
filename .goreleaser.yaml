@@ -11,7 +11,7 @@ before:
 builds:
   - id: sshca
     binary: sshca
-    main: ./cmd/sshca
+    main: .
     env:
       - CGO_ENABLED=0
     goos:
