@@ -61,6 +61,9 @@ jobs:
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
       - name: Setup Cosign CLI
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+      # nix-hash, for the nix package goreleaser pushes to meysam81/nur.
+      - name: Install nix
+        uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
       - name: GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -68,9 +71,15 @@ jobs:
           version: "~> v2"
           # Keyless signing logs the repository name in the public Sigstore
           # transparency log, so it is skipped while the repository is private.
-          args: release --clean ${{ github.event.repository.private && '--skip=sign' || '' }}
+          # Without the HOMEBREW_TAP_GITHUB_TOKEN secret the release still
+          # ships; only the brew cask and the nix package are skipped.
+          args: >-
+            release --clean
+            ${{ github.event.repository.private && '--skip=sign' || '' }}
+            ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN == '' && '--skip=homebrew,nix' || '' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
       # Build attestations need a public repository (or a paid plan).
       - name: Attest build provenance
         if: github.event.repository.private == false
