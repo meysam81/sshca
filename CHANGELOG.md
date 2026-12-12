@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.5](https://github.com/meysam81/sshca/compare/v0.0.4...v0.0.5) (2026-12-12)
+
+
+### Build & Dependencies
+
+* **release:** publish a brew cask and a nix package ([#16](https://github.com/meysam81/sshca/issues/16)) ([5b5cdec](https://github.com/meysam81/sshca/commit/5b5cdec4b9e60495d59fa42eba3d5551cd396ef4))
+
 ## [0.0.4](https://github.com/meysam81/sshca/compare/v0.0.3...v0.0.4) (2026-12-10)
 
 
