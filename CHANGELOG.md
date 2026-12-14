@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.0.6](https://github.com/meysam81/sshca/compare/v0.0.5...v0.0.6) (2026-12-14)
+
+
+### CI
+
+* open the release PR with a GitHub App token, so CI runs on it ([#24](https://github.com/meysam81/sshca/issues/24)) ([67510a8](https://github.com/meysam81/sshca/commit/67510a8a1cf06721c02fcf7c74719b3944d9292d))
+
+
+### Documentation
+
+* add a screencast of signing and logging in to the README ([#25](https://github.com/meysam81/sshca/issues/25)) ([36b45d4](https://github.com/meysam81/sshca/commit/36b45d40c755fc534aa6a350458a8e7644593c53))
+* add the logo to the README ([#18](https://github.com/meysam81/sshca/issues/18)) ([64e2536](https://github.com/meysam81/sshca/commit/64e253614d1c29e50dbdbb198c6eca75a7845315))
+
 ## [0.0.5](https://github.com/meysam81/sshca/compare/v0.0.4...v0.0.5) (2026-12-12)
 
 
