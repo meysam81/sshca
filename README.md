@@ -19,6 +19,10 @@
   <a href="#install"><img alt="Binaries for Linux, macOS and Windows" src="https://img.shields.io/badge/binaries-linux%20%7C%20macOS%20%7C%20windows-2496ED?style=flat-square"></a>
 </p>
 
+<p align="center">
+  <img src="assets/demo.gif" alt="sshca signs alice's key with the CA key in AWS KMS, ssh-keygen -L shows a certificate valid for 8 hours, and ssh logs in as alice to a server that trusts only the CA">
+</p>
+
 An SSH certificate authority lets a server trust one CA key instead of a list
 of everyone's public keys, and lets you hand out access that expires on its
 own. The usual way to run one is `ssh-keygen -s` with the CA private key in a
