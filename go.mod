@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.29
-	github.com/aws/aws-sdk-go-v2/service/kms v1.62.2
+	github.com/aws/aws-sdk-go-v2/service/kms v1.64.1
 	golang.org/x/crypto v0.61.0
 )
 
