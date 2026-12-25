@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.0.6](https://github.com/meysam81/sshca/compare/v0.0.5...v0.0.6) (2026-12-25)
+
+
+### Build & Dependencies
+
+* **deps:** update actions/create-github-app-token action to v3.4.0 ([#26](https://github.com/meysam81/sshca/issues/26)) ([00b80dd](https://github.com/meysam81/sshca/commit/00b80dd467084945758b8ac8039d5b37476483e5))
+* **deps:** update github/codeql-action action to v4.39.6 ([#20](https://github.com/meysam81/sshca/issues/20)) ([5f8e0ed](https://github.com/meysam81/sshca/commit/5f8e0eda4040f36491a47fd98653da7dc39fef7e))
+* **deps:** update module github.com/aws/aws-sdk-go-v2/service/kms to v1.64.1 ([#22](https://github.com/meysam81/sshca/issues/22)) ([881095b](https://github.com/meysam81/sshca/commit/881095bbd4dcc0d4f8723014eba2ae19c8ea06fd))
+* **deps:** update module golang.org/x/crypto to v0.61.0 ([#27](https://github.com/meysam81/sshca/issues/27)) ([a189603](https://github.com/meysam81/sshca/commit/a189603576272f9aac68023555dfe2e29782f36f))
+* **deps:** update non-major dependencies ([#19](https://github.com/meysam81/sshca/issues/19)) ([07df07f](https://github.com/meysam81/sshca/commit/07df07f392cc4481d9b0f8aea797a5649b2fce28))
+* **deps:** update ossf/scorecard-action action to v2.6.0 ([#23](https://github.com/meysam81/sshca/issues/23)) ([70e12ca](https://github.com/meysam81/sshca/commit/70e12ca452e2805d72c262127be1d0ef78939e7c))
+
+
+### CI
+
+* open the release PR with a GitHub App token, so CI runs on it ([#24](https://github.com/meysam81/sshca/issues/24)) ([67510a8](https://github.com/meysam81/sshca/commit/67510a8a1cf06721c02fcf7c74719b3944d9292d))
+
+
+### Documentation
+
+* add a screencast of signing and logging in to the README ([#25](https://github.com/meysam81/sshca/issues/25)) ([36b45d4](https://github.com/meysam81/sshca/commit/36b45d40c755fc534aa6a350458a8e7644593c53))
+* add the logo to the README ([#18](https://github.com/meysam81/sshca/issues/18)) ([64e2536](https://github.com/meysam81/sshca/commit/64e253614d1c29e50dbdbb198c6eca75a7845315))
+
 ## [0.0.5](https://github.com/meysam81/sshca/compare/v0.0.4...v0.0.5) (2026-12-12)
 
 
